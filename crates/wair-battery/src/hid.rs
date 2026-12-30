@@ -127,16 +127,16 @@ fn open_interface(path: &[u16]) -> Option<Interface> {
     let handle = Handle(handle);
     let mut attrs = HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
     // SAFETY: handle is open, attrs is sized.
-    if unsafe { HidD_GetAttributes(handle.0, &mut attrs) } == 0 {
+    if !unsafe { HidD_GetAttributes(handle.0, &mut attrs) } {
         return None;
     }
     if attrs.VendorID != logitech::VENDOR_ID && attrs.VendorID != razer::VENDOR_ID {
         return None;
     }
     let (mut usage_page, mut input_len, mut output_len, mut feature_len) = (0u16, 0usize, 0usize, 0usize);
-    let mut preparsed = ptr::null_mut();
+    let mut preparsed: isize = 0;
     // SAFETY: handle is open; preparsed is freed below when set.
-    if unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } != 0 && !preparsed.is_null() {
+    if unsafe { HidD_GetPreparsedData(handle.0, &mut preparsed) } && preparsed != 0 {
         let mut caps = HIDP_CAPS::default();
         // SAFETY: preparsed came from HidD_GetPreparsedData.
         if unsafe { HidP_GetCaps(preparsed, &mut caps) } >= 0 {
@@ -153,7 +153,7 @@ fn open_interface(path: &[u16]) -> Option<Interface> {
     let got = unsafe {
         HidD_GetProductString(handle.0, name_buf.as_mut_ptr() as *mut c_void, (name_buf.len() * 2) as u32)
     };
-    let product = if got != 0 {
+    let product = if got {
         let end = name_buf.iter().position(|&c| c == 0).unwrap_or(name_buf.len());
         String::from_utf16_lossy(&name_buf[..end]).trim().to_string()
     } else {
@@ -332,13 +332,13 @@ fn razer_exchange(iface: &Interface, report: &[u8; razer::REPORT_LEN]) -> Option
     let mut buf = vec![0u8; len];
     buf[1..1 + razer::REPORT_LEN].copy_from_slice(report);
     // SAFETY: handle is open; buf is the feature report.
-    if unsafe { HidD_SetFeature(iface.handle.0, buf.as_mut_ptr() as *mut c_void, len as u32) } == 0 {
+    if !unsafe { HidD_SetFeature(iface.handle.0, buf.as_mut_ptr() as *mut c_void, len as u32) } {
         return None;
     }
     std::thread::sleep(Duration::from_millis(60));
     let mut answer = vec![0u8; len];
     // SAFETY: handle is open; answer is sized for the feature report.
-    if unsafe { HidD_GetFeature(iface.handle.0, answer.as_mut_ptr() as *mut c_void, len as u32) } == 0 {
+    if !unsafe { HidD_GetFeature(iface.handle.0, answer.as_mut_ptr() as *mut c_void, len as u32) } {
         return None;
     }
     // Some stacks return the report without the id byte; normalise by looking for the
