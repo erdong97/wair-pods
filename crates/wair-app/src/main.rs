@@ -86,6 +86,7 @@ enum Page {
     MicModes,
     Enhancement,
     Hotkeys,
+    Battery,
 }
 
 impl Page {
@@ -102,6 +103,7 @@ impl Page {
             Page::MicModes => Some("mic.modes"),
             Page::Enhancement => Some("mic.enhancement"),
             Page::Hotkeys => Some("hotkeys.title"),
+            Page::Battery => Some("battery.title"),
         }
     }
 
@@ -457,6 +459,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         (Page::Mixer, ..) => content = content.children(pages::mixer(&s.snap.mixer, &p)),
         (Page::MicModes, d, _) => content = content.children(pages::mic_modes(&s.snap.mic, d, &p)),
         (Page::Enhancement, ..) => content = content.children(pages::enhancement(&s.snap.mic, &p)),
+        (Page::Battery, ..) => content = content.children(pages::battery(&p)),
         (_, Some(d), _) => {
             content = content.children(limited.then(|| pages::limited_note(&p))).children(pages::update_note(service, &p))
                 .children(pages::pair_picker(&s.snap.pairs, d.address, &p)).child(device_card(s, d, &p));
@@ -751,7 +754,11 @@ const DEMOS: [(&str, &str, Demo); 5] = [
 ];
 
 fn tray_menu() -> Vec<TrayItem> {
-    let mut items = vec![TrayItem::action("open", t("tray.open")), TrayItem::Separator];
+    let mut items = vec![
+        TrayItem::action("open", t("tray.open")),
+        TrayItem::action("battery", t("battery.title")),
+        TrayItem::Separator,
+    ];
     // The popup demos are for looking at the popups without a pair: `--demo` only.
     if std::env::args().any(|a| a == "--demo") {
         items.extend(DEMOS.iter().map(|(id, title, _)| TrayItem::action(*id, *title)));
@@ -994,6 +1001,11 @@ fn main() {
             TrayEvent::Activate { .. } => app.open(),
             TrayEvent::Menu(id) => match id.as_str() {
                 "open" => app.open(),
+                "battery" => {
+                    pages::warm_battery();
+                    app.update(|s, _| s.page = Page::Battery);
+                    app.open();
+                }
                 "startup" => {
                     let on = !wair_win::startup::is_enabled();
                     if let Err(e) = wair_win::startup::set_enabled(on) {

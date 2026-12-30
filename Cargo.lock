@@ -3207,6 +3207,7 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "wair-audio",
+ "wair-battery",
  "wair-core",
  "wair-win",
 ]
@@ -3222,6 +3223,14 @@ dependencies = [
  "wair-ipc",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "wair-battery"
+version = "0.5.4"
+dependencies = [
+ "log",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

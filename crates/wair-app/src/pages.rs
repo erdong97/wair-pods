@@ -17,9 +17,11 @@ use wair_audio::models::catalog::{self, MicOption};
 use wair_audio::pipeline::MicStatus;
 use wair_core::settings::{Capabilities, HeartOverlay, MAX_DUCK_PERCENT, MIN_DUCK_PERCENT, MicMode, MicSide, StemModes};
 
+mod battery_page;
 mod hotkeys_page;
 mod service;
 
+pub use battery_page::{battery, warm as warm_battery};
 pub use hotkeys_page::{Recording, hotkeys, stop as stop_recording};
 pub use service::{limited_note, restart_needed, update_note};
 
@@ -416,6 +418,7 @@ pub fn more(live: Option<&Live>, limited: bool, p: &Pal) -> Option<El> {
         }
     }
     let desc = t(if limited { "home.windowsDescLimited" } else { "home.windowsDesc" });
+    rows.push(nav_row("more-battery", &t("battery.title"), Some(&t("battery.desc")), Page::Battery));
     rows.push(nav_row("more-windows", &t("windows.title"), Some(&desc), Page::Windows));
     group("more", Some("home.more"), rows, p)
 }

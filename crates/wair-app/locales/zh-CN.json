@@ -379,6 +379,18 @@
     "windows.casePopup": "AirPods 充电盒弹窗",
     "windows.casePopupDesc": "打开已连接到这台电脑的 AirPods 充电盒时，显示电量信息。",
     "windows.connectOnOpen": "打开充电盒时连接",
-    "windows.connectOnOpenDesc": "在这台电脑附近打开 AirPods 充电盒，即可将其连接到这里，即使它们已连接到其他设备。"
+    "windows.connectOnOpenDesc": "在这台电脑附近打开 AirPods 充电盒，即可将其连接到这里，即使它们已连接到其他设备。",
+    "battery.title": "设备电量",
+    "battery.desc": "罗技、雷蛇等无线设备的电量",
+    "battery.refresh": "刷新",
+    "battery.scanning": "正在扫描设备…",
+    "battery.empty": "没找到能读电量的设备。罗技、雷蛇无线设备连上后点刷新再看。",
+    "battery.receiver": "接收器",
+    "battery.receiverSlot": "接收器槽位",
+    "battery.bluetooth": "蓝牙",
+    "battery.usb": "USB",
+    "battery.note": "每 30 秒自动刷新。罗技走 HID++（接收器或蓝牙直连），雷蛇走其 HID 报告协议；其他蓝牙设备只显示 Windows 已知的电量。",
+    "battery.stateCharging": "充电中",
+    "battery.stateLow": "电量低"
   }
 }

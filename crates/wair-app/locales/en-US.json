@@ -379,6 +379,18 @@
     "windows.connectOnOpenDesc": "Opening the case of your AirPods near this PC connects them here, even when they're connected to another device.",
     "popup.openMain": "Open wair-pods",
     "popup.openMainHint": "Open wair-pods (Ctrl+O)",
-    "popup.connectedA11y": "{name} connected. Battery information."
+    "popup.connectedA11y": "{name} connected. Battery information.",
+    "battery.title": "Device battery",
+    "battery.desc": "Battery of Logitech, Razer and other wireless devices",
+    "battery.refresh": "Refresh",
+    "battery.scanning": "Scanning for devices…",
+    "battery.empty": "No device answered. Connect a Logitech or Razer wireless device and refresh.",
+    "battery.receiver": "Receiver",
+    "battery.receiverSlot": "Receiver slot",
+    "battery.bluetooth": "Bluetooth",
+    "battery.usb": "USB",
+    "battery.note": "Refreshes every 30 seconds. Logitech is read over HID++ (receiver or direct Bluetooth), Razer over its HID report protocol; other Bluetooth devices show only what Windows knows.",
+    "battery.stateCharging": "Charging",
+    "battery.stateLow": "Low battery"
   }
 }
