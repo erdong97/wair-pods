@@ -1,11 +1,9 @@
-name: Build wair-pods + device battery (Windows)
+name: Build wair-pods + device battery (Windows, full installer)
 
-# Cloud build for the merged fork: compiles the app (with the wair-battery crate)
-# and the service on a Windows runner and uploads the binaries plus locales.
-# This does NOT build the full installer: the native DLLs/models and usbip-win2
-# that installer/wair-pods.iss packages come from build.ps1's native steps.
-# For a first test, drop wair-pods.exe next to an installed wair-pods (keeping its
-# DLLs/models/locales) or run it standalone — the battery page needs no service.
+# Full build: native DLLs/models (build.ps1), app + service, Inno Setup installer
+# with the usbip-win2 driver. Produces dist/wair-pods-Setup.exe as an artifact.
+# First run builds ffmpeg/rnnoise/deepfilter/webrtc from source and is slow;
+# .build/native is cached afterwards.
 
 on:
   workflow_dispatch:
@@ -15,39 +13,41 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache cargo
+      - name: Cache cargo and native builds
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+            .build/native
+          key: ${{ runner.os }}-full-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-full-
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Fetch cargo dependencies
+        run: cargo fetch --locked
 
       - name: Test protocol codecs (wair-battery)
         run: cargo test -p wair-battery --locked
 
-      - name: Build app and service
-        run: cargo build --release --locked -p wair-app -p wair-service
-
-      - name: Stage artifact
+      - name: Build full installer
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/wair-pods.exe dist/
-          Copy-Item target/release/wair-service.exe dist/
-          Copy-Item -Recurse crates/wair-app/locales dist/locales
+        run: ./build.ps1
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
         with:
-          name: wair-pods-battery-windows
-          path: dist
+          name: wair-pods-battery-Setup
+          path: dist/wair-pods-Setup.exe
           if-no-files-found: error
