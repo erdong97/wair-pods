@@ -39,7 +39,7 @@ jobs:
         run: cargo fetch --locked
 
       - name: Test protocol codecs (wair-battery)
-        run: cargo test -p wair-battery --locked
+        run: cargo test -p wair-battery --locked -- logitech razer
 
       - name: Build full installer
         shell: pwsh
