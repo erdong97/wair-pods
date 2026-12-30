@@ -391,6 +391,12 @@
     "battery.usb": "USB",
     "battery.note": "每 30 秒自动刷新。罗技走 HID++（接收器或蓝牙直连），雷蛇走其 HID 报告协议；其他蓝牙设备只显示 Windows 已知的电量。",
     "battery.stateCharging": "充电中",
-    "battery.stateLow": "电量低"
+    "battery.stateLow": "电量低",
+    "battery.diagTitle": "诊断（枚举到的 HID 接口）",
+    "battery.diagEmpty": "一个 HID 接口都没枚举到。",
+    "battery.diagReadWrite": "读写打开",
+    "battery.diagReadOnly": "只读打开",
+    "battery.diagZeroAccess": "零权限打开",
+    "battery.diagFailed": "打开失败"
   }
 }

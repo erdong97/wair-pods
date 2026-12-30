@@ -27,6 +27,8 @@ pub enum Brand {
     Logitech,
     Razer,
     Bluetooth,
+    /// A standard HID battery-strength value, vendor unknown.
+    Generic,
 }
 
 impl Brand {
@@ -35,6 +37,7 @@ impl Brand {
             Brand::Logitech => "Logitech",
             Brand::Razer => "Razer",
             Brand::Bluetooth => "Bluetooth",
+            Brand::Generic => "HID",
         }
     }
 }
@@ -75,19 +78,55 @@ impl DeviceBattery {
     }
 }
 
+/// How an HID interface could be opened (the fallback ladder in the HID reader).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    ReadWrite,
+    ReadOnly,
+    ZeroAccess,
+    #[default]
+    Failed,
+}
+
+/// One enumerated HID interface and what happened when it was queried. Kept for every
+/// interface, found device or not, so an empty list can explain itself on the page.
+#[derive(Clone, Debug, Default)]
+pub struct InterfaceDiag {
+    pub vendor_id: Option<u16>,
+    pub product_id: Option<u16>,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub input_len: usize,
+    pub output_len: usize,
+    pub feature_len: usize,
+    pub product: String,
+    pub access: Access,
+    /// Per-step outcomes (open failures, query timeouts, error packets, readings).
+    pub notes: Vec<String>,
+}
+
+/// What one scan pass produced: the devices that answered, plus the diagnostics.
+#[derive(Clone, Debug, Default)]
+pub struct ScanResult {
+    pub devices: Vec<DeviceBattery>,
+    pub diagnostics: Vec<InterfaceDiag>,
+}
+
 /// One pass over every reader. Devices that do not answer are simply absent; a reader that
 /// fails outright logs and contributes nothing, so the list is best-effort by design.
-pub fn scan() -> Vec<DeviceBattery> {
+pub fn scan() -> ScanResult {
     #[cfg(windows)]
     {
-        let mut out = hid::scan_hid();
-        out.extend(bluetooth::scan_bluetooth(&out));
-        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        out
+        let (mut devices, mut diagnostics) = hid::scan_hid();
+        let (bluetooth, bluetooth_diag) = bluetooth::scan_bluetooth(&devices);
+        devices.extend(bluetooth);
+        diagnostics.push(bluetooth_diag);
+        devices.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        ScanResult { devices, diagnostics }
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        ScanResult::default()
     }
 }
 
@@ -95,6 +134,7 @@ pub fn scan() -> Vec<DeviceBattery> {
 #[derive(Clone, Default)]
 pub struct Snapshot {
     pub devices: Vec<DeviceBattery>,
+    pub diagnostics: Vec<InterfaceDiag>,
     /// When the last scan finished; `None` before the first one.
     pub scanned_at: Option<Instant>,
     pub scanning: bool,
@@ -121,10 +161,11 @@ impl Poller {
                     let mut s = snap.lock().unwrap_or_else(|e| e.into_inner());
                     s.scanning = true;
                 }
-                let devices = scan();
+                let result = scan();
                 {
                     let mut s = snap.lock().unwrap_or_else(|e| e.into_inner());
-                    s.devices = devices;
+                    s.devices = result.devices;
+                    s.diagnostics = result.diagnostics;
                     s.scanned_at = Some(Instant::now());
                     s.scanning = false;
                 }

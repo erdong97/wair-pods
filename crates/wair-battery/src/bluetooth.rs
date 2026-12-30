@@ -17,7 +17,7 @@ use windows_sys::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows_sys::Win32::Foundation::{DEVPROPKEY, INVALID_HANDLE_VALUE};
 use windows_sys::core::GUID;
 
-use crate::{Brand, DeviceBattery, Link};
+use crate::{Access, Brand, DeviceBattery, InterfaceDiag, Link};
 
 /// Bluetooth device setup class.
 const GUID_BLUETOOTH_CLASS: GUID = GUID::from_u128(0xE0CBF06C_CD8B_4647_BB8A_263B43F0F974);
@@ -52,11 +52,19 @@ fn property(list: isize, data: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> Option<(u3
     Some((ty, buf))
 }
 
-pub fn scan_bluetooth(already: &[DeviceBattery]) -> Vec<DeviceBattery> {
+pub fn scan_bluetooth(already: &[DeviceBattery]) -> (Vec<DeviceBattery>, InterfaceDiag) {
+    let mut diag = InterfaceDiag {
+        product: "蓝牙兜底（Windows 已知电量）".to_string(),
+        access: Access::ZeroAccess,
+        ..Default::default()
+    };
+    let mut seen_nodes = 0usize;
+    let mut with_level = 0usize;
     // SAFETY: the class GUID outlives the call; the list is destroyed below.
     let list = unsafe { SetupDiGetClassDevsW(&GUID_BLUETOOTH_CLASS, ptr::null(), ptr::null_mut(), DIGCF_PRESENT) };
     if list == INVALID_HANDLE_VALUE as isize {
-        return Vec::new();
+        diag.notes.push("枚举蓝牙设备失败".to_string());
+        return (Vec::new(), diag);
     }
     let mut out = Vec::new();
     for index in 0..256u32 {
@@ -65,10 +73,12 @@ pub fn scan_bluetooth(already: &[DeviceBattery]) -> Vec<DeviceBattery> {
         if unsafe { SetupDiEnumDeviceInfo(list, index, &mut data) } == 0 {
             break;
         }
+        seen_nodes += 1;
         let Some((ty, buf)) = property(list, &data, &DEVPKEY_BLUETOOTH_BATTERY_LEVEL) else { continue };
         if ty != DEVPROP_TYPE_BYTE || buf.is_empty() || buf[0] > 100 {
             continue;
         }
+        with_level += 1;
         let percent = buf[0];
         let name = property(list, &data, &DEVPKEY_Device_FriendlyName)
             .filter(|(ty, _)| *ty == DEVPROP_TYPE_STRING)
@@ -99,5 +109,9 @@ pub fn scan_bluetooth(already: &[DeviceBattery]) -> Vec<DeviceBattery> {
     }
     // SAFETY: list is open and no longer used.
     unsafe { SetupDiDestroyDeviceInfoList(list) };
-    out
+    diag.notes.push(format!(
+        "蓝牙设备节点 {seen_nodes} 个，带电量属性 {with_level} 个，显示 {} 个",
+        out.len()
+    ));
+    (out, diag)
 }

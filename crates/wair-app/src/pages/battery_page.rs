@@ -12,7 +12,7 @@ use super::{group, texts};
 use crate::i18n::t;
 use crate::ui::{self, Pal, blue, label};
 use crate::State;
-use wair_battery::{DeviceBattery, Link, Poller};
+use wair_battery::{Access, DeviceBattery, InterfaceDiag, Link, Poller};
 
 static POLLER: OnceLock<Poller> = OnceLock::new();
 
@@ -59,6 +59,45 @@ fn device_row(device: &DeviceBattery) -> El {
         )
 }
 
+fn access_label(access: Access) -> String {
+    match access {
+        Access::ReadWrite => t("battery.diagReadWrite"),
+        Access::ReadOnly => t("battery.diagReadOnly"),
+        Access::ZeroAccess => t("battery.diagZeroAccess"),
+        Access::Failed => t("battery.diagFailed"),
+    }
+}
+
+/// One diagnostic row: which interface it is, then what happened when it was queried.
+/// This is what makes an empty device list explainable instead of a blank page.
+fn diag_row(index: usize, diag: &InterfaceDiag) -> El {
+    let ids = match (diag.vendor_id, diag.product_id) {
+        (Some(vid), Some(pid)) => format!("{vid:04X}:{pid:04X}"),
+        _ => "—".to_string(),
+    };
+    let title = if diag.product.is_empty() { ids.clone() } else { format!("{} · {ids}", diag.product) };
+    let mut desc = format!(
+        "usage {:04X}:{:04X} · in/out/feature {}/{}/{} · {}",
+        diag.usage_page,
+        diag.usage,
+        diag.input_len,
+        diag.output_len,
+        diag.feature_len,
+        access_label(diag.access)
+    );
+    for note in &diag.notes {
+        desc.push('\n');
+        desc.push_str(note);
+    }
+    row()
+        .key(format!("battery-diag-{index}"))
+        .w_full()
+        .px(16.0)
+        .py(10.0)
+        .gap(12.0)
+        .child(texts(&title, Some(&desc)))
+}
+
 pub fn battery(p: &Pal) -> Vec<El> {
     let snap = poller().snapshot();
     let mut out = Vec::new();
@@ -77,6 +116,19 @@ pub fn battery(p: &Pal) -> Vec<El> {
     } else {
         let rows: Vec<El> = snap.devices.iter().map(device_row).collect();
         out.extend(group("battery-devices", Some("battery.title"), rows, p));
+    }
+    if snap.scanned_at.is_some() {
+        let rows: Vec<El> = snap.diagnostics.iter().enumerate().map(|(i, d)| diag_row(i, d)).collect();
+        if rows.is_empty() {
+            out.extend(group(
+                "battery-diag",
+                Some("battery.diagTitle"),
+                vec![row().key("battery-diag-empty").w_full().px(16.0).py(14.0).child(texts(&t("battery.diagEmpty"), None))],
+                p,
+            ));
+        } else {
+            out.extend(group("battery-diag", Some("battery.diagTitle"), rows, p));
+        }
     }
     let refresh = ui::subtle("battery-refresh", &t("battery.refresh"), p)
         .w_full()
