@@ -1,0 +1,53 @@
+name: Build wair-pods + device battery (Windows)
+
+# Cloud build for the merged fork: compiles the app (with the wair-battery crate)
+# and the service on a Windows runner and uploads the binaries plus locales.
+# This does NOT build the full installer: the native DLLs/models and usbip-win2
+# that installer/wair-pods.iss packages come from build.ps1's native steps.
+# For a first test, drop wair-pods.exe next to an installed wair-pods (keeping its
+# DLLs/models/locales) or run it standalone — the battery page needs no service.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-
+
+      - name: Test protocol codecs (wair-battery)
+        run: cargo test -p wair-battery --locked
+
+      - name: Build app and service
+        run: cargo build --release --locked -p wair-app -p wair-service
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/wair-pods.exe dist/
+          Copy-Item target/release/wair-service.exe dist/
+          Copy-Item -Recurse crates/wair-app/locales dist/locales
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wair-pods-battery-windows
+          path: dist
+          if-no-files-found: error
