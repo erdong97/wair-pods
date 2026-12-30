@@ -20,7 +20,8 @@ mod bluetooth;
 #[cfg(windows)]
 mod hid;
 
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Who made the device, as far as the reader that found it knows.
@@ -78,6 +79,92 @@ impl DeviceBattery {
     pub fn is_low(&self, threshold: u8) -> bool {
         self.charging != Some(true) && self.percent.is_some_and(|p| p <= threshold)
     }
+}
+
+/// First low-battery reminder tier: remind once at or under this percent.
+pub const LOW_BATTERY_PERCENT: u8 = 20;
+/// Second reminder tier: remind once more at or under this percent.
+pub const CRITICAL_BATTERY_PERCENT: u8 = 10;
+/// A device must climb back above this percent (or charge) before it can remind again,
+/// so a reading hovering around a tier does not nag on every scan.
+pub const LOW_BATTERY_RESET_PERCENT: u8 = 25;
+
+/// One low-battery reminder to show, produced by [`LowBatteryWatcher::check`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LowBatteryAlert {
+    pub name: String,
+    pub percent: u8,
+}
+
+/// The low-battery reminder state machine: each device reminds once at
+/// [`LOW_BATTERY_PERCENT`] and once more at [`CRITICAL_BATTERY_PERCENT`], never repeats
+/// a tier, stays quiet while charging, and re-arms after charging or climbing back
+/// above [`LOW_BATTERY_RESET_PERCENT`]. A device that disappears from the list is
+/// forgotten, so it can remind again if it comes back low.
+///
+/// Feed it every scan's device list; it returns only the reminders that are due now.
+/// Devices are told apart by name, brand and product id, so two identical models with
+/// the same reported name share one reminder state.
+#[derive(Default)]
+pub struct LowBatteryWatcher {
+    /// Device key -> the lowest tier already reminded (20 or 10).
+    reminded: HashMap<String, u8>,
+}
+
+impl LowBatteryWatcher {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn check(&mut self, devices: &[DeviceBattery]) -> Vec<LowBatteryAlert> {
+        let present: HashSet<String> = devices.iter().map(device_key).collect();
+        self.reminded.retain(|key, _| present.contains(key));
+        let mut alerts = Vec::new();
+        for device in devices {
+            let key = device_key(device);
+            if device.charging == Some(true) {
+                self.reminded.remove(&key);
+                continue;
+            }
+            let Some(percent) = device.percent else { continue };
+            if percent > LOW_BATTERY_RESET_PERCENT {
+                self.reminded.remove(&key);
+                continue;
+            }
+            let tier = if percent <= CRITICAL_BATTERY_PERCENT {
+                CRITICAL_BATTERY_PERCENT
+            } else if percent <= LOW_BATTERY_PERCENT {
+                LOW_BATTERY_PERCENT
+            } else {
+                continue; // Between the tiers and the reset line: keep the state as is.
+            };
+            if self.reminded.get(&key).is_none_or(|&done| tier < done) {
+                self.reminded.insert(key, tier);
+                alerts.push(LowBatteryAlert { name: device.name.clone(), percent });
+            }
+        }
+        alerts
+    }
+
+    /// Forgets every device, so the next check can remind from scratch.
+    pub fn reset(&mut self) {
+        self.reminded.clear();
+    }
+}
+
+fn device_key(device: &DeviceBattery) -> String {
+    format!("{}|{:?}|{:?}", device.name.to_lowercase(), device.brand, device.product_id)
+}
+
+/// The process-wide watcher behind [`check_low_battery`].
+static LOW_BATTERY_WATCHER: OnceLock<Mutex<LowBatteryWatcher>> = OnceLock::new();
+
+/// Runs the shared [`LowBatteryWatcher`] over one scan's devices and returns the
+/// reminders due now (usually none). Call it from one place only — every alert is
+/// returned exactly once, so a second caller would steal the first one's reminders.
+pub fn check_low_battery(devices: &[DeviceBattery]) -> Vec<LowBatteryAlert> {
+    let watcher = LOW_BATTERY_WATCHER.get_or_init(|| Mutex::new(LowBatteryWatcher::new()));
+    watcher.lock().unwrap_or_else(|e| e.into_inner()).check(devices)
 }
 
 /// How an HID interface could be opened (the fallback ladder in the HID reader).
@@ -268,4 +355,116 @@ fn batteryhub_devices() -> Vec<DeviceBattery> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod low_battery_tests {
+    use super::*;
+
+    fn device(name: &str, percent: Option<u8>, charging: Option<bool>) -> DeviceBattery {
+        DeviceBattery {
+            name: name.to_string(),
+            brand: Brand::Logitech,
+            link: Link::Receiver(None),
+            percent,
+            charging,
+            product_id: Some(0xC539),
+            updated: SystemTime::now(),
+        }
+    }
+
+    fn at(percent: u8) -> Vec<DeviceBattery> {
+        vec![device("Mouse", Some(percent), Some(false))]
+    }
+
+    #[test]
+    fn reminds_once_per_tier() {
+        let mut w = LowBatteryWatcher::new();
+        assert!(w.check(&at(50)).is_empty());
+        assert!(w.check(&at(21)).is_empty());
+        assert_eq!(w.check(&at(20)), vec![LowBatteryAlert { name: "Mouse".into(), percent: 20 }]);
+        assert!(w.check(&at(19)).is_empty());
+        assert!(w.check(&at(11)).is_empty());
+        assert_eq!(w.check(&at(10)), vec![LowBatteryAlert { name: "Mouse".into(), percent: 10 }]);
+        assert!(w.check(&at(9)).is_empty());
+        assert!(w.check(&at(10)).is_empty());
+    }
+
+    #[test]
+    fn straight_to_critical_reminds_once_not_twice() {
+        let mut w = LowBatteryWatcher::new();
+        assert_eq!(w.check(&at(8)).len(), 1);
+        // Climbing back into the 20 tier does not remind again.
+        assert!(w.check(&at(15)).is_empty());
+        assert!(w.check(&at(9)).is_empty());
+    }
+
+    #[test]
+    fn re_arms_only_above_the_reset_line() {
+        let mut w = LowBatteryWatcher::new();
+        assert_eq!(w.check(&at(20)).len(), 1);
+        assert!(w.check(&at(23)).is_empty());
+        assert!(w.check(&at(19)).is_empty(), "hovering under the reset line must not re-remind");
+        assert!(w.check(&at(25)).is_empty());
+        assert!(w.check(&at(20)).is_empty(), "exactly 25 does not re-arm");
+        assert!(w.check(&at(26)).is_empty());
+        assert_eq!(w.check(&at(20)).len(), 1, "above 25 re-arms");
+    }
+
+    #[test]
+    fn charging_is_quiet_and_re_arms() {
+        let mut w = LowBatteryWatcher::new();
+        assert_eq!(w.check(&at(18)).len(), 1);
+        let charging = vec![device("Mouse", Some(18), Some(true))];
+        assert!(w.check(&charging).is_empty());
+        // Unplugged still low: the charge reset the tier, so it reminds again.
+        assert_eq!(w.check(&at(18)).len(), 1);
+        // A device first seen charging low never reminds until it discharges low.
+        let mut w = LowBatteryWatcher::new();
+        assert!(w.check(&vec![device("Mouse", Some(5), Some(true))]).is_empty());
+        assert_eq!(w.check(&at(5)).len(), 1);
+    }
+
+    #[test]
+    fn disappearing_forgets_the_device() {
+        let mut w = LowBatteryWatcher::new();
+        assert_eq!(w.check(&at(15)).len(), 1);
+        assert!(w.check(&[]).is_empty());
+        assert_eq!(w.check(&at(15)).len(), 1);
+    }
+
+    #[test]
+    fn unknown_percent_never_reminds_and_keeps_state() {
+        let mut w = LowBatteryWatcher::new();
+        assert!(w.check(&vec![device("Mouse", None, None)]).is_empty());
+        assert_eq!(w.check(&at(15)).len(), 1);
+        assert!(w.check(&vec![device("Mouse", None, None)]).is_empty());
+        assert!(w.check(&at(15)).is_empty(), "an unknown reading must not reset the tier");
+    }
+
+    #[test]
+    fn devices_are_tracked_independently() {
+        let mut w = LowBatteryWatcher::new();
+        let both = vec![
+            device("Mouse", Some(15), Some(false)),
+            device("Keyboard", Some(15), None), // charging unknown still reminds
+        ];
+        let alerts = w.check(&both);
+        assert_eq!(alerts.len(), 2);
+        assert!(w.check(&both).is_empty());
+        // Only the keyboard drops to critical: only it reminds again.
+        let dropped = vec![
+            device("Mouse", Some(15), Some(false)),
+            device("Keyboard", Some(10), None),
+        ];
+        assert_eq!(w.check(&dropped), vec![LowBatteryAlert { name: "Keyboard".into(), percent: 10 }]);
+    }
+
+    #[test]
+    fn shared_watcher_returns_each_alert_once() {
+        let devices = vec![device("Shared watcher test device", Some(12), Some(false))];
+        assert_eq!(check_low_battery(&devices).len(), 1);
+        assert!(check_low_battery(&devices).is_empty());
+        assert!(check_low_battery(&[]).is_empty()); // clear the shared state again
+    }
 }

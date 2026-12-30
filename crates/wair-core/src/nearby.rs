@@ -33,8 +33,8 @@ pub enum OfferState {
     Offer,
     Connecting,
     Connected,
-    /// Windows refused the connect request, no link within 10 s, or attaching failed; Retry =
-    /// connect again.
+    /// Windows refused the connect request, no link within the connect budget, or attaching
+    /// failed; Retry = connect again. A late attach still flips it to `Connected`.
     Failed,
 }
 
@@ -114,7 +114,11 @@ const GONE_MS: u64 = 45_000;
 /// second (issue #61): a lid counts as closed once the flag has stayed closed this long, or at once
 /// when both buds are in.
 const LID_CLOSED_MS: u64 = 1_000;
-const CONNECT_TIMEOUT_MS: u64 = 10_000;
+/// One budget for link up and attach. It must cover Windows paging the buds plus a slow AAP
+/// open: the service alone may wait up to 10 s for the channel, and the manager keeps retrying
+/// the attach after that, so the old 10 s budget declared failure while the connect was still
+/// in progress and about to succeed.
+const CONNECT_TIMEOUT_MS: u64 = 30_000;
 /// Windows reports a device it stopped hearing (~60 s after its last advert) with RSSI -127 and
 /// that advert's old payload: not an advert.
 const LOST_RSSI: i16 = -127;
@@ -350,10 +354,25 @@ impl Nearby {
         s.raise(raise);
     }
 
-    /// A session was attached (`ManagerEvent::Attached`).
-    pub fn attached(&self, _address: u64) {
-        lock(&self.shared.state).attaches += 1;
+    /// A session was attached (`ManagerEvent::Attached`). An offer still showing Connecting or
+    /// Failed for this pair (the attach landed after the connect budget ran out, on a manager
+    /// retry) switches to Connected at once instead of leaving the failure popup up.
+    pub fn attached(&self, address: u64) {
+        let changed = {
+            let mut st = lock(&self.shared.state);
+            st.attaches += 1;
+            match st.pairs.get_mut(&address).and_then(|p| p.offer.as_mut()) {
+                Some(offer) if matches!(offer.state, OfferState::Offer | OfferState::Failed) => {
+                    offer.on_windows_connected();
+                    true
+                }
+                _ => false,
+            }
+        };
         self.shared.changed.notify_all();
+        if changed {
+            self.shared.raise(Raise { offers: true, nearby: false });
+        }
     }
 
     /// The paired pairs or their keys changed (`ManagerEvent::DevicesChanged`, new keys).
@@ -453,8 +472,9 @@ impl Nearby {
         s.raise(raise);
     }
 
-    /// User clicked Connect (or Retry): asks Windows to connect audio, waits up to 10 s for the
-    /// link, then switches the session to this pair. Blocks until done.
+    /// User clicked Connect (or Retry): asks Windows to connect audio, waits up to the connect
+    /// budget for the link and the attach, then switches the session to this pair. Blocks until
+    /// done.
     pub fn connect(&self, address: u64) {
         let s = &self.shared;
         let id = CONNECTS.fetch_add(1, Ordering::Relaxed);

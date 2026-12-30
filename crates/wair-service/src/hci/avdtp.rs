@@ -24,6 +24,12 @@ const AVDTP_BAD_STATE: u8 = 0x31;
 /// How often a command of ours the AirPods refuse is sent again, and how long after the refusal.
 const OWN_AVDTP_RETRIES: u8 = 2;
 const OWN_AVDTP_RETRY_MS: u64 = 300;
+/// A stream Windows plays but the AirPods have suspended (our START refused or unanswered) is
+/// checked again after this long and started again, at most [`A2DP_STUCK_STARTS`] times: without
+/// it the pair stays silent with the link up and Windows none the wiser. The delay keeps the
+/// resend clear of Windows rebuilding its A2DP channels, which an immediate one disturbed.
+const A2DP_STUCK_CHECK_MS: u64 = 5_000;
+const A2DP_STUCK_STARTS: u8 = 3;
 
 /// Windows' view and the AirPods' real state of the A2DP stream on one link.
 #[derive(Debug)]
@@ -48,6 +54,8 @@ pub(crate) struct AvdtpState {
     pub(crate) own_retries: u8,
     /// Our commands sent so far, so a timeout only acts for the command it was started for.
     pub(crate) own_sent: u32,
+    /// Watchdog STARTs sent for the current stuck episode; reset once the stream plays or stops.
+    pub(crate) stuck_starts: u8,
 }
 
 impl AvdtpState {
@@ -65,6 +73,7 @@ impl AvdtpState {
             own_signal: 0,
             own_retries: 0,
             own_sent: 0,
+            stuck_starts: 0,
         }
     }
 }
@@ -207,6 +216,7 @@ impl Core {
         match signal {
             AVDTP_START => {
                 a.windows_streaming = true;
+                a.stuck_starts = 0;
                 if held {
                     log::info!(target: "a2dp", "{address:012X}: Windows' START answered here, the stream is held");
                     self.answer_windows(link, label, signal);
@@ -216,6 +226,7 @@ impl Core {
             }
             AVDTP_SUSPEND => {
                 a.windows_streaming = false;
+                a.stuck_starts = 0;
                 if held {
                     log::info!(target: "a2dp", "{address:012X}: Windows' SUSPEND answered here, the stream is held");
                     self.answer_windows(link, label, signal);
@@ -335,6 +346,18 @@ impl Core {
             self.end_a2dp_restart(link);
         } else if done && let Some(a) = link.avdtp.as_mut() {
             a.streaming = true;
+            a.stuck_starts = 0;
+        } else if signal == AVDTP_START {
+            // Refused for good: Windows plays into a suspended stream until something starts it.
+            self.schedule_stuck_check(link);
+        }
+    }
+
+    /// Schedules the stuck-stream check (see [`A2DP_STUCK_CHECK_MS`]) for this link's stream.
+    pub(crate) fn schedule_stuck_check(&mut self, link: &Link) {
+        if let Some(a) = link.avdtp.as_ref() {
+            let timer = Timer::A2dpStuckCheck { handle: link.handle, link_id: link.id, avdtp_id: a.id };
+            self.schedule(A2DP_STUCK_CHECK_MS, timer);
         }
     }
 
@@ -391,6 +414,11 @@ impl Core {
     /// link waits for its answer (`continue_voice_after_suspend`), false when it may start at once.
     pub(crate) fn hold_a2dp(&mut self, link: &mut Link) -> bool {
         link.a2dp_held = true;
+        // A hold nothing ends (a voice link that never reports back) is released by the watchdog.
+        if let Some(a) = link.avdtp.as_ref() {
+            let timer = Timer::A2dpStuckCheck { handle: link.handle, link_id: link.id, avdtp_id: a.id };
+            self.schedule(A2DP_STUCK_CHECK_MS * 6, timer);
+        }
         if !link.avdtp.as_ref().is_some_and(|a| a.streaming && a.seid > 0) {
             return false;
         }
@@ -467,7 +495,45 @@ impl State {
             a.streaming = false;
             core.continue_voice_after_suspend(link);
             core.end_a2dp_restart(link);
+        } else {
+            // Unanswered START: the stream may still be suspended while Windows plays.
+            core.schedule_stuck_check(link);
         }
+    }
+
+    /// The stuck-stream watchdog: Windows plays, the AirPods' stream is suspended, nothing of
+    /// ours is in flight and no hold explains it — start the stream again, bounded per episode.
+    /// A hold with no voice link, call or restart behind it is released the same way.
+    pub(crate) fn a2dp_stuck_check(&mut self, handle: u16, link_id: u64, avdtp_id: u64) {
+        let State { links, core } = self;
+        let Some(link) = links.get_mut(&handle).filter(|l| l.id == link_id) else { return };
+        if !link.avdtp.as_ref().is_some_and(|a| a.id == avdtp_id && a.own_label < 0) {
+            return;
+        }
+        if link.a2dp_held && link.voice.is_none() && !link.call_audio && !link.a2dp_restart {
+            log::warn!(target: "a2dp", "{:012X}: A2DP held with nothing behind it: releasing", link.address);
+            core.release_a2dp(link);
+            if own_avdtp_wanted(link, AVDTP_START) {
+                core.schedule_stuck_check(link);
+            }
+            return;
+        }
+        if !own_avdtp_wanted(link, AVDTP_START) {
+            return;
+        }
+        let Some(a) = link.avdtp.as_mut() else { return };
+        if a.stuck_starts >= A2DP_STUCK_STARTS {
+            log::warn!(target: "a2dp", "{:012X}: stream still suspended after {A2DP_STUCK_STARTS} watchdog STARTs: giving up", link.address);
+            return;
+        }
+        a.stuck_starts += 1;
+        log::warn!(
+            target: "a2dp",
+            "{:012X}: Windows plays but the stream is suspended: watchdog START {}/{A2DP_STUCK_STARTS}",
+            link.address,
+            a.stuck_starts
+        );
+        core.send_own_avdtp(link, AVDTP_START, false);
     }
 
     /// A refused command's retry: sent again while still wanted; a SUSPEND no longer wanted ends
@@ -775,6 +841,27 @@ mod tests {
         assert!(!windows_avdtp(&rig, 0x0045, &[0x40, 0x09, 0x04]));
         rig.l2cap_in(0x0060, &[0xE3, 0x07, 0x04, 0x13]);
         rig.advance(2000);
+        assert!(rig.sent().is_empty());
+    }
+
+    #[test]
+    fn unanswered_start_is_started_again_by_the_watchdog() {
+        let rig = Rig::new();
+        playing_mic_stopped(&rig);
+        rig.l2cap_in(0x0060, &[0xC2, 0x09]);
+        assert_eq!(rig.sent(), [(HANDLE, 0x0045, vec![0xD0, 0x07, 0x04])]);
+        // No answer to our START: Windows plays into a suspended stream. Five seconds after the
+        // answer timeout the watchdog sends START again, once, with the next label.
+        rig.advance(1000);
+        rig.advance(4999);
+        assert!(rig.sent().is_empty());
+        rig.advance(1);
+        assert_eq!(rig.sent(), [(HANDLE, 0x0045, vec![0xE0, 0x07, 0x04])]);
+        rig.l2cap_in(0x0060, &[0xE2, 0x07]);
+        assert!(rig.windows_acl().is_empty());
+        assert!(!windows_avdtp(&rig, 0x0046, &[0x80]));
+        // Nothing more is sent once the stream plays.
+        rig.advance(60_000);
         assert!(rig.sent().is_empty());
     }
 

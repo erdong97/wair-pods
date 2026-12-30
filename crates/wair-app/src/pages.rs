@@ -21,7 +21,7 @@ mod battery_page;
 mod hotkeys_page;
 mod service;
 
-pub use battery_page::{battery, warm as warm_battery};
+pub use battery_page::{battery, devices as battery_devices, low_battery_alerts, warm as warm_battery};
 pub use hotkeys_page::{Recording, hotkeys, stop as stop_recording};
 pub use service::{limited_note, restart_needed, update_note};
 

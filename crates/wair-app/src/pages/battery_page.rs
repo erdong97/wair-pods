@@ -2,17 +2,23 @@
 //! devices Windows reports a level for), read by `wair-battery` on a 30-second poll.
 //! The poller starts the first time the page is drawn and lives for the run; the page
 //! reads its latest snapshot each frame and the refresh button asks for a scan now.
+//!
+//! The low-battery reminder state machine lives in `wair_battery`
+//! ([`wair_battery::check_low_battery`]); [`low_battery_alerts`] is the thin wrapper
+//! the tray side calls on its tick to get the reminders due now.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use rune::{El, TextStyle, col, row, text};
 
 use super::{group, texts};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::ui::{self, Pal, blue, label};
 use crate::State;
-use wair_battery::{Access, DeviceBattery, InterfaceDiag, Link, Poller};
+use wair_battery::{DeviceBattery, Link, Poller};
+
+pub use wair_battery::LowBatteryAlert;
 
 static POLLER: OnceLock<Poller> = OnceLock::new();
 
@@ -25,6 +31,17 @@ pub fn warm() {
     let _ = poller();
 }
 
+/// The latest scan's devices, for the tray tooltip and the reminder check.
+pub fn devices() -> Vec<DeviceBattery> {
+    poller().snapshot().devices
+}
+
+/// Low-battery reminders due from the latest scan (usually none; each reminder is
+/// returned exactly once). Call from one place only, e.g. the tray tick.
+pub fn low_battery_alerts() -> Vec<LowBatteryAlert> {
+    wair_battery::check_low_battery(&devices())
+}
+
 fn link_label(link: Link) -> String {
     match link {
         Link::Receiver(Some(slot)) => format!("{} {slot}", t("battery.receiverSlot")),
@@ -34,17 +51,42 @@ fn link_label(link: Link) -> String {
     }
 }
 
+/// The charging state in words, when the reader reported one. `charging` folds
+/// "full on the cable" into `Some(true)` (see `wair_battery`), so full is only
+/// claimed at a reported 100%; an unknown state says nothing rather than guessing.
+fn state_label(device: &DeviceBattery) -> Option<String> {
+    match device.charging {
+        Some(true) if device.percent == Some(100) => Some(t("battery.stateFull")),
+        Some(true) => Some(t("battery.stateCharging")),
+        Some(false) if device.is_low(wair_battery::LOW_BATTERY_PERCENT) => Some(t("battery.stateLow")),
+        Some(false) => Some(t("battery.stateNotCharging")),
+        None if device.is_low(wair_battery::LOW_BATTERY_PERCENT) => Some(t("battery.stateLow")),
+        None => None,
+    }
+}
+
+/// How long ago this reading was taken ("updated just now", "updated 2 min ago").
+fn updated_label(updated: SystemTime) -> String {
+    let secs = SystemTime::now().duration_since(updated).map_or(0, |d| d.as_secs());
+    if secs < 60 {
+        t("battery.updatedJustNow")
+    } else if secs < 3600 {
+        tf("battery.updatedMinutesAgo", &[("n", &(secs / 60).to_string())])
+    } else {
+        tf("battery.updatedHoursAgo", &[("n", &(secs / 3600).to_string())])
+    }
+}
+
 fn device_row(device: &DeviceBattery) -> El {
     let percent = device.percent.map_or_else(|| "—".to_string(), |p| format!("{p}%"));
-    let low = device.is_low(20);
+    let low = device.is_low(wair_battery::LOW_BATTERY_PERCENT);
     let mut desc = format!("{} · {}", device.brand.label(), link_label(device.link));
-    if device.charging == Some(true) {
+    if let Some(state) = state_label(device) {
         desc.push_str(" · ");
-        desc.push_str(&t("battery.stateCharging"));
-    } else if low {
-        desc.push_str(" · ");
-        desc.push_str(&t("battery.stateLow"));
+        desc.push_str(&state);
     }
+    desc.push_str(" · ");
+    desc.push_str(&updated_label(device.updated));
     row()
         .key(format!("battery-{}-{:?}", device.name, device.product_id))
         .w_full()
@@ -57,45 +99,6 @@ fn device_row(device: &DeviceBattery) -> El {
         .child(
             label(&percent, 17.0, 640.0, if low { ui::amber() } else { blue() }),
         )
-}
-
-fn access_label(access: Access) -> String {
-    match access {
-        Access::ReadWrite => t("battery.diagReadWrite"),
-        Access::ReadOnly => t("battery.diagReadOnly"),
-        Access::ZeroAccess => t("battery.diagZeroAccess"),
-        Access::Failed => t("battery.diagFailed"),
-    }
-}
-
-/// One diagnostic row: which interface it is, then what happened when it was queried.
-/// This is what makes an empty device list explainable instead of a blank page.
-fn diag_row(index: usize, diag: &InterfaceDiag) -> El {
-    let ids = match (diag.vendor_id, diag.product_id) {
-        (Some(vid), Some(pid)) => format!("{vid:04X}:{pid:04X}"),
-        _ => "—".to_string(),
-    };
-    let title = if diag.product.is_empty() { ids.clone() } else { format!("{} · {ids}", diag.product) };
-    let mut desc = format!(
-        "usage {:04X}:{:04X} · in/out/feature {}/{}/{} · {}",
-        diag.usage_page,
-        diag.usage,
-        diag.input_len,
-        diag.output_len,
-        diag.feature_len,
-        access_label(diag.access)
-    );
-    for note in &diag.notes {
-        desc.push('\n');
-        desc.push_str(note);
-    }
-    row()
-        .key(format!("battery-diag-{index}"))
-        .w_full()
-        .px(16.0)
-        .py(10.0)
-        .gap(12.0)
-        .child(texts(&title, Some(&desc)))
 }
 
 pub fn battery(p: &Pal) -> Vec<El> {
@@ -114,23 +117,16 @@ pub fn battery(p: &Pal) -> Vec<El> {
             p,
         ));
     } else {
-        let rows: Vec<El> = snap.devices.iter().map(device_row).collect();
+        // Lowest first, so the device that needs charging is at the top;
+        // devices without a reading go last. The sort is stable, so equal
+        // levels keep the scan's name order.
+        let mut devices = snap.devices;
+        devices.sort_by_key(|d| d.percent.unwrap_or(u8::MAX));
+        let rows: Vec<El> = devices.iter().map(device_row).collect();
         out.extend(group("battery-devices", Some("battery.title"), rows, p));
     }
-    if snap.scanned_at.is_some() {
-        let rows: Vec<El> = snap.diagnostics.iter().enumerate().map(|(i, d)| diag_row(i, d)).collect();
-        if rows.is_empty() {
-            out.extend(group(
-                "battery-diag",
-                Some("battery.diagTitle"),
-                vec![row().key("battery-diag-empty").w_full().px(16.0).py(14.0).child(texts(&t("battery.diagEmpty"), None))],
-                p,
-            ));
-        } else {
-            out.extend(group("battery-diag", Some("battery.diagTitle"), rows, p));
-        }
-    }
-    let refresh = ui::subtle("battery-refresh", &t("battery.refresh"), p)
+    let refresh_label = if snap.scanning { t("battery.scanning") } else { t("battery.refresh") };
+    let refresh = ui::subtle("battery-refresh", &refresh_label, p)
         .w_full()
         .on_press(|_: &mut State| poller().refresh());
     out.push(col().key("battery-actions").w_full().gap(8.0).child(refresh).child(

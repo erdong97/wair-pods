@@ -392,11 +392,11 @@
     "battery.note": "Refreshes every 30 seconds. Logitech is read over HID++ (receiver or direct Bluetooth), Razer over its HID report protocol; other Bluetooth devices show only what Windows knows.",
     "battery.stateCharging": "Charging",
     "battery.stateLow": "Low battery",
-    "battery.diagTitle": "Diagnostics (HID interfaces found)",
-    "battery.diagEmpty": "No HID interface was enumerated at all.",
-    "battery.diagReadWrite": "opened read/write",
-    "battery.diagReadOnly": "opened read-only",
-    "battery.diagZeroAccess": "opened zero-access",
-    "battery.diagFailed": "open failed"
+    "battery.stateFull": "Fully charged",
+    "battery.stateNotCharging": "Not charging",
+    "battery.updatedJustNow": "Updated just now",
+    "battery.updatedMinutesAgo": "Updated {n} min ago",
+    "battery.updatedHoursAgo": "Updated {n} h ago",
+    "battery.lowAlert": "{name} is low on battery ({pct}%). Time to charge it."
   }
 }

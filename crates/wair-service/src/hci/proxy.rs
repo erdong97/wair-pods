@@ -207,6 +207,7 @@ pub(crate) enum Timer {
     CutDeclineShort { handle: u16, link_id: u64, decline_id: u64, delay_ms: u64 },
     OwnAvdtpTimeout { handle: u16, link_id: u64, avdtp_id: u64, signal: u8, sent: u32 },
     OwnAvdtpRetry { handle: u16, link_id: u64, avdtp_id: u64, signal: u8, sent: u32 },
+    A2dpStuckCheck { handle: u16, link_id: u64, avdtp_id: u64 },
     RecheckGateway { address: u64 },
     VoiceTimeout { handle: u16, link_id: u64, voice_id: u64, generation: u32, why: &'static str },
 }
@@ -1060,8 +1061,15 @@ impl State {
                 let address = read_address(&e[5..]);
                 let id = core.serial();
                 let mut link = Link::new(id, handle, address, false);
-                log::info!(target: "hci", "ACL link 0x{handle:03X} to {address:012X}");
+                // Connection Complete's Encryption_Enabled byte: a link that comes up already
+                // encrypted (Secure Connections reconnect) may never raise Encryption Change,
+                // and an AAP open waiting for that event would time out on every retry.
+                link.encrypted = e[12] != 0;
+                log::info!(target: "hci", "ACL link 0x{handle:03X} to {address:012X}, encrypted {}", link.encrypted);
                 core.prepare_decline(&mut link);
+                if link.encrypted && link.decline.as_ref().is_some_and(|d| d.step == DeclineStep::Waiting) {
+                    core.connect_decline(&mut link);
+                }
                 links.insert(handle, link);
             }
             0x3E if e.len() >= 6 && matches!(e[2], 0x01 | 0x0A | 0x29) && e[3] == 0 => {
@@ -1210,6 +1218,7 @@ impl State {
             }
             Timer::OwnAvdtpTimeout { handle, link_id, avdtp_id, signal, sent } => self.own_avdtp_timeout(handle, link_id, avdtp_id, signal, sent),
             Timer::OwnAvdtpRetry { handle, link_id, avdtp_id, signal, sent } => self.own_avdtp_retry(handle, link_id, avdtp_id, signal, sent),
+            Timer::A2dpStuckCheck { handle, link_id, avdtp_id } => self.a2dp_stuck_check(handle, link_id, avdtp_id),
             Timer::RecheckGateway { address } => self.check_gateway(address),
             Timer::VoiceTimeout { handle, link_id, voice_id, generation, why } => self.voice_timeout(handle, link_id, voice_id, generation, why),
         }
@@ -2574,6 +2583,15 @@ pub(crate) mod testing {
             self.feed_event(0x08, &[0x00, h0, h1, 0x01]);
         }
 
+        /// Connection Complete with Encryption_Enabled set, and no Encryption Change after it.
+        pub(crate) fn connect_encrypted(&self) {
+            let mut p = vec![0x00];
+            p.extend_from_slice(&HANDLE.to_le_bytes());
+            p.extend_from_slice(&ADDR);
+            p.extend_from_slice(&[0x01, 0x01]);
+            self.feed_event(0x03, &p);
+        }
+
         pub(crate) fn disconnect(&self, handle: u16) {
             let [h0, h1] = handle.to_le_bytes();
             self.feed_event(0x05, &[0x00, h0, h1, 0x13]);
@@ -2756,6 +2774,15 @@ mod tests {
         rig.signal_in(0x01, 0xC1, &[0x00, 0x00]);
         assert_eq!(again.open_result(), Some(error::REFUSED));
         assert!(rig.windows_acl().is_empty());
+    }
+
+    #[test]
+    fn open_on_a_link_that_came_up_encrypted_sends_at_once() {
+        let rig = Rig::new();
+        rig.connect_encrypted();
+        let _ch = rig.proxy.begin_open(ADDRESS).unwrap();
+        // No Encryption Change ever comes for this link; the request must not wait for one.
+        assert_eq!(rig.sent_signals(), [(0x02, 0xC0, vec![0x01, 0x10, 0x40, 0x7F])]);
     }
 
     #[test]

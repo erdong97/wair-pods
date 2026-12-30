@@ -367,6 +367,20 @@ fn an_attach_that_lands_later_still_counts() {
 }
 
 #[test]
+fn an_attach_after_the_failure_still_switches_the_offer_to_connected() {
+    // The link comes up but the attach misses the budget (a slow AAP open, manager retries):
+    // the offer shows Failed, then the retry lands and the popup must not stay on failure.
+    let rig = Rig::new(false);
+    rig.host.w().link_on_connect = true;
+    rig.send(Advert::default());
+    rig.nearby.connect(ADDRESS);
+    assert_eq!(rig.state(), Some(OfferState::Failed));
+    rig.host.w().attached = Some(ADDRESS);
+    rig.nearby.attached(ADDRESS);
+    assert_eq!(rig.state(), Some(OfferState::Connected));
+}
+
+#[test]
 fn cancelling_a_connect_goes_back_to_the_offer() {
     let rig = Rig::new(false);
     rig.send(Advert::default());

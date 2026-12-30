@@ -80,8 +80,11 @@ struct Parts {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// The whole budget of a user Connect: link up and attach.
-const LINK_WAIT: Duration = Duration::from_secs(10);
+/// The whole budget of a user Connect: link up and attach. It must cover Windows paging the
+/// buds plus a slow AAP open (the service alone may wait up to 10 s for the channel, and the
+/// manager keeps retrying after that), or the failure toast fires while the connect is still
+/// in progress and about to succeed.
+const LINK_WAIT: Duration = Duration::from_secs(30);
 /// Windows is asked again when the link is not up this long after the first request.
 const PAGE_RETRY_AFTER: Duration = Duration::from_secs(6);
 /// A link that closes this soon after coming up during a Connect was dropped, not lost.

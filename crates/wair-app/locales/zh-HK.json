@@ -379,6 +379,24 @@
     "windows.casePopup": "AirPods 充電盒彈出視窗",
     "windows.casePopupDesc": "打開已連接至這部電腦的 AirPods 充電盒時，顯示電量資料。",
     "windows.connectOnOpen": "打開充電盒時連接",
-    "windows.connectOnOpenDesc": "在這部電腦附近打開 AirPods 充電盒，即使它們已連接其他裝置，也會連接到這裡。"
+    "windows.connectOnOpenDesc": "在這部電腦附近打開 AirPods 充電盒，即使它們已連接其他裝置，也會連接到這裡。",
+    "battery.title": "設備電量",
+    "battery.desc": "羅技、雷蛇等無線設備的電量",
+    "battery.refresh": "重新整理",
+    "battery.scanning": "正在掃描設備…",
+    "battery.empty": "找不到能讀取電量的設備。連上羅技、雷蛇無線設備後再重新整理。",
+    "battery.receiver": "接收器",
+    "battery.receiverSlot": "接收器插槽",
+    "battery.bluetooth": "藍牙",
+    "battery.usb": "USB",
+    "battery.note": "每 30 秒自動重新整理。羅技經 HID++ 讀取（接收器或藍牙直連），雷蛇經其 HID 報告協議；其他藍牙設備只顯示 Windows 已知的電量。",
+    "battery.stateCharging": "充電中",
+    "battery.stateLow": "電量低",
+    "battery.stateFull": "已充滿",
+    "battery.stateNotCharging": "未充電",
+    "battery.updatedJustNow": "剛剛更新",
+    "battery.updatedMinutesAgo": "{n} 分鐘前更新",
+    "battery.updatedHoursAgo": "{n} 小時前更新",
+    "battery.lowAlert": "{name} 電量低（{pct}%），是時候充電了。"
   }
 }
