@@ -14,6 +14,8 @@ pub mod logitech;
 pub mod razer;
 
 #[cfg(windows)]
+pub mod batteryhub;
+#[cfg(windows)]
 mod bluetooth;
 #[cfg(windows)]
 mod hid;
@@ -118,6 +120,24 @@ pub fn scan() -> ScanResult {
     #[cfg(windows)]
     {
         let (mut devices, mut diagnostics) = hid::scan_hid();
+        // The vendored BatteryHub driver chain covers far more brands than the
+        // readers above; its readings win, ours fill gaps it missed.
+        let hub = batteryhub_devices();
+        diagnostics.push(InterfaceDiag {
+            product: "BatteryHub drivers".to_string(),
+            notes: vec![format!("{} device(s) reported", hub.len())],
+            ..Default::default()
+        });
+        for device in hub {
+            let duplicate = devices.iter().any(|d| {
+                d.name.eq_ignore_ascii_case(&device.name)
+                    || (device.product_id.is_some() && d.product_id == device.product_id && d.brand == device.brand)
+            });
+            if duplicate {
+                devices.retain(|d| !d.name.eq_ignore_ascii_case(&device.name));
+            }
+            devices.push(device);
+        }
         let (bluetooth, bluetooth_diag) = bluetooth::scan_bluetooth(&devices);
         devices.extend(bluetooth);
         diagnostics.push(bluetooth_diag);
@@ -205,4 +225,47 @@ impl Drop for Poller {
         *self.stop.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.refresh();
     }
+}
+
+/// One pass of the vendored BatteryHub driver chain, mapped onto our model.
+/// AirPods entries are dropped: wair-pods itself owns those (the broadcast
+/// reader would also fight the service's adapter takeover for the same buds).
+#[cfg(windows)]
+fn batteryhub_devices() -> Vec<DeviceBattery> {
+    use batteryhub::device::DeviceKind;
+    batteryhub::device::poll_all_devices()
+        .into_iter()
+        .filter(|s| s.connected && !s.name.to_lowercase().contains("airpods"))
+        .map(|s| {
+            let brand = match s.vid {
+                0x046D => Brand::Logitech,
+                0x1532 => Brand::Razer,
+                _ if s.via.to_lowercase().contains("bluetooth") => Brand::Bluetooth,
+                _ => Brand::Generic,
+            };
+            let link = if s.via.to_lowercase().contains("bluetooth") {
+                Link::Bluetooth
+            } else if s.via.to_lowercase().contains("receiver") {
+                Link::Receiver(None)
+            } else {
+                Link::Usb
+            };
+            let mut name = s.name.clone();
+            if !s.detail.is_empty() {
+                name = format!("{name} ({})", s.detail);
+            } else if !s.level_text.is_empty() && s.percent < 0 {
+                name = format!("{name} ({})", s.level_text);
+            }
+            let _ = s.kind == DeviceKind::Other;
+            DeviceBattery {
+                name,
+                brand,
+                link,
+                percent: (0..=100).contains(&s.percent).then_some(s.percent as u8),
+                charging: Some(s.charging || s.full),
+                product_id: s.hw.map(|(_, pid)| pid),
+                updated: SystemTime::now(),
+            }
+        })
+        .collect()
 }

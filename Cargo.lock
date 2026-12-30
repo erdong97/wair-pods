@@ -3230,6 +3230,8 @@ name = "wair-battery"
 version = "0.5.4"
 dependencies = [
  "log",
+ "windows",
+ "windows-future",
  "windows-sys 0.61.2",
 ]
 
