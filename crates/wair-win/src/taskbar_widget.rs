@@ -55,6 +55,10 @@ pub struct Frame {
     pub height: u32,
     pub bgra: Vec<u8>,
     pub regions: Vec<Region>,
+    /// Horizontal shift from the default spot, in DIPs (positive = right, towards the
+    /// notification area; on a vertical bar it shifts along the bar instead). Placement
+    /// clamps the strip inside the bar, so it can never leave the screen.
+    pub offset_x: i32,
     /// Tooltip colours as 0xRRGGBB, picked by the app for the taskbar theme.
     pub tooltip_bg: u32,
     pub tooltip_fg: u32,
@@ -288,13 +292,23 @@ impl State {
                 GetWindowRect(notify, &mut anchor);
             }
             let (w, h) = (frame.width as i32, frame.height as i32);
+            let dpi = GetDpiForWindow(self.bar);
+            let dpi = if dpi == 0 { 96 } else { dpi } as i32;
+            // A small gap from the notification area by default; the user's
+            // offset (DIPs) shifts from there, clamped inside the bar so the
+            // strip stays reachable whatever the setting.
+            let gap = 4 * dpi / 96;
+            let shift = frame.offset_x * dpi / 96;
             let (x, y) = if bar_w >= bar_h {
                 // Horizontal taskbar: right-aligned against the notification
                 // area, vertically centred in the bar.
-                (anchor.left - bar.left - w, ((bar_h - h) / 2).max(0))
+                let x = (anchor.left - bar.left - gap - w + shift).clamp(0, (bar_w - w).max(0));
+                (x, ((bar_h - h) / 2).max(0))
             } else {
-                // Vertical taskbar: above the notification area, centred.
-                (((bar_w - w) / 2).max(0), anchor.top - bar.top - h)
+                // Vertical taskbar: above the notification area, centred;
+                // the offset shifts along the bar.
+                let y = (anchor.top - bar.top - gap - h + shift).clamp(0, (bar_h - h).max(0));
+                (((bar_w - w) / 2).max(0), y)
             };
             SetWindowPos(self.hwnd, HWND_TOP, x, y, w, h, 0x0010 /* SWP_NOACTIVATE */);
             paint_layered(self.hwnd, &frame);
@@ -352,7 +366,7 @@ impl State {
             let centre = strip.left + (r.x0 + r.x1) / 2;
             let x = (centre - tw / 2).clamp(strip.left - tw / 3, strip.right - tw * 2 / 3);
             let y = strip.top - th - 6 * dpi / 96;
-            let tip = Frame { width: tw as u32, height: th as u32, bgra: pixels, regions: Vec::new(), tooltip_bg: bg, tooltip_fg: fg };
+            let tip = Frame { width: tw as u32, height: th as u32, bgra: pixels, regions: Vec::new(), offset_x: 0, tooltip_bg: bg, tooltip_fg: fg };
             SetWindowPos(self.tooltip, HWND_TOP, x, y, tw, th, 0x0010);
             paint_layered(self.tooltip, &tip);
             ShowWindow(self.tooltip, SW_SHOWNOACTIVATE);

@@ -76,6 +76,20 @@ fn the_heart_overlay_round_trips_and_clamps() {
 }
 
 #[test]
+fn the_battery_widget_round_trips_and_clamps() {
+    let (s, _) = parse("{}");
+    assert_eq!(s.battery_widget, None);
+    assert!(!s.to_json().contains("batteryWidget"), "old files round-trip untouched");
+    assert_eq!(BatteryWidget::default(), BatteryWidget { scale: 70, offset_x: 0 });
+    let (s, warnings) = parse(r#"{"batteryWidget": {"scale": 900, "offsetX": -999}}"#);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(s.battery_widget, Some(BatteryWidget { scale: 150, offset_x: -200 }));
+    assert_eq!(parse(&s.to_json()).0.battery_widget, s.battery_widget);
+    let (s, _) = parse(r#"{"batteryWidget": {"offsetX": 40}}"#);
+    assert_eq!(s.battery_widget, Some(BatteryWidget { scale: 70, offset_x: 40 }), "missing scale keeps the default");
+}
+
+#[test]
 fn the_heart_rate_switch_round_trips() {
     let (mut s, _) = parse("{}");
     assert!(!s.to_json().contains("heartRate"), "absent until set, as in the C# app's files");

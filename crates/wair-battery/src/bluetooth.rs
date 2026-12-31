@@ -17,7 +17,7 @@ use windows_sys::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows_sys::Win32::Foundation::{DEVPROPKEY, INVALID_HANDLE_VALUE};
 use windows_sys::core::GUID;
 
-use crate::{Access, Brand, DeviceBattery, InterfaceDiag, Link};
+use crate::{Access, Brand, DeviceBattery, InterfaceDiag, Link, base_name};
 
 /// Bluetooth device setup class.
 const GUID_BLUETOOTH_CLASS: GUID = GUID::from_u128(0xE0CBF06C_CD8B_4647_BB8A_263B43F0F974);
@@ -91,10 +91,12 @@ pub fn scan_bluetooth(already: &[DeviceBattery]) -> (Vec<DeviceBattery>, Interfa
         if name.is_empty() || name.to_lowercase().contains("airpods") {
             continue;
         }
-        if already.iter().any(|d| d.name.eq_ignore_ascii_case(&name)) {
+        // Base names: an entry already found may carry a folded-in detail
+        // suffix ("Buds Pro (L 80%, R 75%)") the Bluetooth node name lacks.
+        if already.iter().any(|d| base_name(&d.name).eq_ignore_ascii_case(&name)) {
             continue;
         }
-        if out.iter().any(|d: &DeviceBattery| d.name.eq_ignore_ascii_case(&name)) {
+        if out.iter().any(|d: &DeviceBattery| base_name(&d.name).eq_ignore_ascii_case(&name)) {
             continue;
         }
         out.push(DeviceBattery {

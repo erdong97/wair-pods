@@ -528,7 +528,7 @@ fn demo_state() -> State {
         }],
         mic: demo_mic(),
         mixer: demo_mixer(),
-        prefs: backend::Prefs { case_popup: true, connect_on_open: false, heart_overlay: Default::default(), language: "system".into(), startup: false, first_run: false, theme: theme_arg(), hotkeys: Default::default() },
+        prefs: backend::Prefs { case_popup: true, connect_on_open: false, heart_overlay: Default::default(), battery_widget: Default::default(), language: "system".into(), startup: false, first_run: false, theme: theme_arg(), hotkeys: Default::default() },
         attached: Some(address),
         live: Some(Live {
             caps: model.capabilities,

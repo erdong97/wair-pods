@@ -399,6 +399,11 @@
     "battery.updatedJustNow": "刚刚更新",
     "battery.updatedMinutesAgo": "{n} 分钟前更新",
     "battery.updatedHoursAgo": "{n} 小时前更新",
-    "battery.lowAlert": "{name} 电量低（{pct}%），该充电了。"
+    "battery.lowAlert": "{name} 电量低（{pct}%），该充电了。",
+    "battery.widgetGroup": "任务栏电量",
+    "battery.widgetSize": "大小",
+    "battery.widgetSizeDesc": "任务栏上设备图标和电量数字的大小",
+    "battery.widgetOffset": "位置",
+    "battery.widgetOffsetDesc": "左右移动任务栏电量，负数向左、正数向右"
   }
 }

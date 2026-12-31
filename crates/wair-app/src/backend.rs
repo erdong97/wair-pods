@@ -133,6 +133,8 @@ pub struct Prefs {
     pub connect_on_open: bool,
     /// The heart-rate overlay (defaults while the file has none).
     pub heart_overlay: wair_core::settings::HeartOverlay,
+    /// The taskbar battery strip's size and position (defaults while the file has none).
+    pub battery_widget: wair_core::settings::BatteryWidget,
     /// "system" or a locale code.
     pub language: String,
     /// "Start with Windows".
@@ -761,6 +763,7 @@ impl Core {
                 case_popup: ui.show_case_popup != Some(false),
                 connect_on_open: ui.connect_on_case_open == Some(true),
                 heart_overlay: store.settings.heart_overlay.clone().unwrap_or_default(),
+                battery_widget: store.settings.battery_widget.unwrap_or_default(),
                 language: ui.language.clone(),
                 startup: wair_win::startup::is_enabled(),
                 first_run: !ui.first_run_done,
@@ -1191,6 +1194,26 @@ impl Core {
             changed
         }) {
             log::warn!("heart overlay not saved: {e}");
+        }
+        self.mark();
+    }
+
+    /// The taskbar battery strip's saved size and position, for its first frame.
+    pub fn battery_widget(&self) -> wair_core::settings::BatteryWidget {
+        self.profile.lock().settings.battery_widget.unwrap_or_default()
+    }
+
+    /// Changes the taskbar battery strip's size and position (created on first change).
+    pub fn set_battery_widget(&self, f: impl FnOnce(&mut wair_core::settings::BatteryWidget)) {
+        let mut cfg = self.profile.lock().settings.battery_widget.unwrap_or_default();
+        f(&mut cfg);
+        let cfg = cfg.normalized();
+        if let Err(e) = self.profile.update(|store| {
+            let changed = store.settings.battery_widget != Some(cfg);
+            store.settings.battery_widget = Some(cfg);
+            changed
+        }) {
+            log::warn!("battery widget not saved: {e}");
         }
         self.mark();
     }

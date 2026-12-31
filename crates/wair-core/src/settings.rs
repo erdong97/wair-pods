@@ -301,6 +301,37 @@ impl Default for HeartOverlay {
     }
 }
 
+/// The taskbar battery strip (`batteryWidget`, ours only): how big its device icons and
+/// percentages draw relative to the taskbar height, and how far it sits from the notification
+/// area. Global, not per pair — the strip shows every wireless device, not one AirPods pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatteryWidget {
+    /// Percent of the full-height drawing, 50 to 150. The default is well under full height:
+    /// at 100 the glyphs nearly fill the bar.
+    pub scale: i32,
+    /// Horizontal shift from the default spot left of the notification area, in DIPs
+    /// (-200 to 200); positive moves right, towards the notification area.
+    pub offset_x: i32,
+}
+
+impl BatteryWidget {
+    pub const MIN_SCALE: i32 = 50;
+    pub const MAX_SCALE: i32 = 150;
+    pub const DEFAULT_SCALE: i32 = 70;
+    pub const MIN_OFFSET_X: i32 = -200;
+    pub const MAX_OFFSET_X: i32 = 200;
+
+    pub fn normalized(mut self) -> Self {
+        self.scale = self.scale.clamp(Self::MIN_SCALE, Self::MAX_SCALE);
+        self.offset_x = self.offset_x.clamp(Self::MIN_OFFSET_X, Self::MAX_OFFSET_X);
+        self
+    }
+}
+
+impl Default for BatteryWidget {
+    fn default() -> Self { Self { scale: Self::DEFAULT_SCALE, offset_x: 0 } }
+}
+
 /// Hotkeys (`hotkeys`): bindings are `None` until the user first changes one (the defaults apply).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HotkeyConfig {
@@ -437,6 +468,8 @@ pub struct Settings {
     pub hotkeys: HotkeyConfig,
     /// `None` while the file has no `heartOverlay` (the C# app's files then round-trip).
     pub heart_overlay: Option<HeartOverlay>,
+    /// `None` while the file has no `batteryWidget` (ours only; the defaults apply).
+    pub battery_widget: Option<BatteryWidget>,
     pub devices: BTreeMap<u64, HostSettings>,
     pub models: BTreeMap<u64, DeviceModel>,
     pub capabilities: BTreeMap<u64, Capabilities>,
@@ -519,6 +552,15 @@ impl Reader {
             auto_start: self.bool(o, "autoStart", d.auto_start, at),
         };
         Some(h.normalized())
+    }
+
+    fn battery_widget(&mut self, v: Option<&Value>) -> Option<BatteryWidget> {
+        let o = v?.as_object()?;
+        let d = BatteryWidget::default();
+        let int = |r: &mut Self, key: &str, default: i32| {
+            r.int(o, key, "batteryWidget").and_then(|n| i32::try_from(n).ok()).unwrap_or(default)
+        };
+        Some(BatteryWidget { scale: int(self, "scale", d.scale), offset_x: int(self, "offsetX", d.offset_x) }.normalized())
     }
 
     fn opt_string(o: &Map<String, Value>, key: &str) -> Option<String> { o.get(key).and_then(Value::as_str).map(str::to_owned) }
@@ -730,6 +772,7 @@ impl Settings {
             mixer: r.mixer(root.get("mixer")),
             hotkeys: r.hotkeys(root.get("hotkeys")),
             heart_overlay: r.heart_overlay(root.get("heartOverlay")),
+            battery_widget: r.battery_widget(root.get("batteryWidget")),
             ..Settings::default()
         };
         for (a, v) in r.per_pair(&root, "devices") {
@@ -836,6 +879,12 @@ impl Settings {
         ])));
         if let Some(h) = &self.heart_overlay {
             root.insert("heartOverlay".into(), heart_overlay_json(h));
+        }
+        if let Some(b) = &self.battery_widget {
+            root.insert("batteryWidget".into(), Value::Object(Map::from_iter([
+                ("scale".into(), b.scale.into()),
+                ("offsetX".into(), b.offset_x.into()),
+            ])));
         }
         root.insert("devices".into(), per_pair_json(&self.devices, host_json));
         root.insert("models".into(), per_pair_json(&self.models, |m| {

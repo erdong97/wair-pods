@@ -357,16 +357,7 @@ pub fn scan() -> ScanResult {
             notes: vec![format!("{} device(s) reported", hub.len())],
             ..Default::default()
         });
-        for device in hub {
-            let duplicate = devices.iter().any(|d| {
-                d.name.eq_ignore_ascii_case(&device.name)
-                    || (device.product_id.is_some() && d.product_id == device.product_id && d.brand == device.brand)
-            });
-            if duplicate {
-                devices.retain(|d| !d.name.eq_ignore_ascii_case(&device.name));
-            }
-            devices.push(device);
-        }
+        devices = merge_hub_devices(devices, hub);
         let (bluetooth, bluetooth_diag) = bluetooth::scan_bluetooth(&devices);
         devices.extend(bluetooth);
         diagnostics.push(bluetooth_diag);
@@ -492,6 +483,97 @@ fn hub_percent(percent: i32, buds: Option<&BudsLevel>) -> Option<u8> {
         return Some(weaker);
     }
     (0..=100).contains(&percent).then_some(percent as u8)
+}
+
+/// Whether a name is one of our readers' placeholders for a device whose real
+/// name it could not learn ("Logitech device (receiver slot 1)", "Razer device
+/// (PID 00AB)", "HID device (046D:C54D)"). Such an entry cannot be matched to
+/// the BatteryHub chain's named entry for the same hardware by name.
+#[cfg(any(windows, test))]
+fn is_generic_name(name: &str) -> bool {
+    name.starts_with("Logitech device")
+        || name.starts_with("Razer device (PID ")
+        || name.starts_with("HID device (")
+}
+
+/// A display name without a trailing parenthetical fold-in: the BatteryHub
+/// mapping appends detail/level text ("Buds Pro (L 80%, R 75%)") that the
+/// other readers never produce, so name matching compares base names.
+#[cfg(any(windows, test))]
+fn base_name(name: &str) -> &str {
+    match name.rfind(" (") {
+        Some(at) if name.ends_with(')') => name[..at].trim_end(),
+        _ => name.trim(),
+    }
+}
+
+/// How close two readings of the same battery may be and still pair a
+/// placeholder-named entry with a named one. The two chains read the same
+/// hardware seconds apart and round differently, so a point or two of drift
+/// is normal; more than that is a different device until proven otherwise.
+#[cfg(any(windows, test))]
+const GENERIC_PAIR_PERCENT_TOLERANCE: u8 = 2;
+
+#[cfg(any(windows, test))]
+fn same_link_class(a: Link, b: Link) -> bool {
+    matches!(
+        (a, b),
+        (Link::Receiver(_), Link::Receiver(_)) | (Link::Bluetooth, Link::Bluetooth) | (Link::Usb, Link::Usb)
+    )
+}
+
+/// Merges the self-written readers' entries with the BatteryHub chain's,
+/// whose readings win. Each hub entry removes at most one of ours, so two
+/// real devices of one brand are never collapsed into one:
+///
+/// 1. Hard match — same base name, or same brand and product id: ours goes.
+///    (A Logitech receiver slot carries the receiver's product id, which the
+///    hub chain may report for the device behind it; one-for-one removal
+///    keeps a mouse-plus-keyboard receiver correct either way.)
+/// 2. Placeholder pairing — our entry has only a generic name (a receiver
+///    slot, an unknown Razer PID) and the hub entry is named, same brand,
+///    same link class, and the levels agree within
+///    [`GENERIC_PAIR_PERCENT_TOLERANCE`]: the same hardware read twice, ours
+///    goes. Placeholder entries beyond the number of matching hub entries
+///    stay — the hub chain missed those devices, and showing them unnamed
+///    beats hiding them.
+#[cfg(any(windows, test))]
+fn merge_hub_devices(mut own: Vec<DeviceBattery>, hub: Vec<DeviceBattery>) -> Vec<DeviceBattery> {
+    for device in hub {
+        let hard = own.iter().position(|d| {
+            base_name(&d.name).eq_ignore_ascii_case(base_name(&device.name))
+                || (d.brand == device.brand
+                    && d.product_id.is_some()
+                    && d.product_id == device.product_id)
+        });
+        let paired = hard.or_else(|| {
+            if is_generic_name(&device.name) {
+                return None;
+            }
+            // Closest level first, so a placeholder pairs with the hub entry
+            // it most plausibly duplicates.
+            own.iter()
+                .enumerate()
+                .filter(|(_, d)| {
+                    is_generic_name(&d.name)
+                        && d.brand == device.brand
+                        && same_link_class(d.link, device.link)
+                })
+                .filter_map(|(at, d)| match (d.percent, device.percent) {
+                    (Some(a), Some(b)) if a.abs_diff(b) <= GENERIC_PAIR_PERCENT_TOLERANCE => {
+                        Some((at, a.abs_diff(b)))
+                    }
+                    _ => None,
+                })
+                .min_by_key(|&(_, diff)| diff)
+                .map(|(at, _)| at)
+        });
+        if let Some(at) = paired {
+            own.remove(at);
+        }
+        own.push(device);
+    }
+    own
 }
 
 /// One pass of the vendored BatteryHub driver chain, mapped onto our model.
@@ -799,3 +881,150 @@ mod buds_tests {
     }
 }
 
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    fn entry(name: &str, brand: Brand, link: Link, percent: u8, product_id: Option<u16>) -> DeviceBattery {
+        DeviceBattery {
+            name: name.to_string(),
+            kind: DeviceKind::Other,
+            brand,
+            link,
+            percent: Some(percent),
+            charging: Some(false),
+            buds: None,
+            product_id,
+            updated: SystemTime::now(),
+        }
+    }
+
+    fn names(devices: &[DeviceBattery]) -> Vec<&str> {
+        devices.iter().map(|d| d.name.as_str()).collect()
+    }
+
+    #[test]
+    fn receiver_slot_placeholder_pairs_with_the_named_hub_entry() {
+        // The reported duplicate: one mouse, our placeholder slot entry and
+        // the hub chain's named entry, same level, different product ids
+        // (ours is the receiver's, the hub's is the mouse's).
+        let own = vec![entry(
+            "Logitech device (receiver slot 1)",
+            Brand::Logitech,
+            Link::Receiver(Some(1)),
+            75,
+            Some(0xC54D),
+        )];
+        let hub = vec![entry(
+            "Logitech G PRO X SUPERLIGHT 2",
+            Brand::Logitech,
+            Link::Receiver(None),
+            75,
+            Some(0x40B9),
+        )];
+        assert_eq!(names(&merge_hub_devices(own, hub)), ["Logitech G PRO X SUPERLIGHT 2"]);
+    }
+
+    #[test]
+    fn hard_matches_drop_ours_and_keep_the_hub_reading() {
+        // Same product id, different names: ours goes (this used to survive,
+        // because removal only compared names).
+        let own = vec![entry("Razer device (PID 00AB)", Brand::Razer, Link::Receiver(None), 60, Some(0x00AB))];
+        let hub = vec![entry("Razer Viper V3 Pro", Brand::Razer, Link::Receiver(None), 61, Some(0x00AB))];
+        let merged = merge_hub_devices(own, hub);
+        assert_eq!(names(&merged), ["Razer Viper V3 Pro"]);
+        assert_eq!(merged[0].percent, Some(61), "the hub reading wins");
+
+        // Same base name under a folded-in detail suffix.
+        let own = vec![entry("Galaxy Buds3 Pro", Brand::Bluetooth, Link::Bluetooth, 70, None)];
+        let hub = vec![entry("Galaxy Buds3 Pro (L 70%, R 72%)", Brand::Bluetooth, Link::Bluetooth, 70, None)];
+        assert_eq!(merge_hub_devices(own, hub).len(), 1);
+    }
+
+    #[test]
+    fn two_real_devices_are_not_collapsed() {
+        // Mouse and keyboard on one receiver; the hub chain only found the
+        // mouse. The keyboard's placeholder entry must survive.
+        let own = vec![
+            entry("Logitech device (receiver slot 1)", Brand::Logitech, Link::Receiver(Some(1)), 75, Some(0xC54D)),
+            entry("Logitech device (receiver slot 2)", Brand::Logitech, Link::Receiver(Some(2)), 60, Some(0xC54D)),
+        ];
+        let hub = vec![entry(
+            "Logitech G PRO X SUPERLIGHT 2",
+            Brand::Logitech,
+            Link::Receiver(None),
+            75,
+            Some(0x40B9),
+        )];
+        let merged = merge_hub_devices(own, hub);
+        assert_eq!(merged.len(), 2);
+        assert!(names(&merged).contains(&"Logitech device (receiver slot 2)"));
+
+        // Both found by the hub chain: both placeholders pair off, two stay.
+        let own = vec![
+            entry("Logitech device (receiver slot 1)", Brand::Logitech, Link::Receiver(Some(1)), 75, Some(0xC54D)),
+            entry("Logitech device (receiver slot 2)", Brand::Logitech, Link::Receiver(Some(2)), 60, Some(0xC54D)),
+        ];
+        let hub = vec![
+            entry("Logitech G PRO X SUPERLIGHT 2", Brand::Logitech, Link::Receiver(None), 74, Some(0x40B9)),
+            entry("Logitech MX Keys S", Brand::Logitech, Link::Receiver(None), 60, Some(0xB369)),
+        ];
+        assert_eq!(merge_hub_devices(own, hub).len(), 2);
+    }
+
+    #[test]
+    fn placeholder_without_a_hub_counterpart_stays() {
+        // Only our reader found it: shown unnamed rather than hidden.
+        let own = vec![entry(
+            "Logitech device (receiver slot 1)",
+            Brand::Logitech,
+            Link::Receiver(Some(1)),
+            75,
+            Some(0xC54D),
+        )];
+        assert_eq!(merge_hub_devices(own, Vec::new()).len(), 1);
+
+        // A same-brand hub entry at a far-off level is a different device.
+        let own = vec![entry(
+            "Logitech device (receiver slot 1)",
+            Brand::Logitech,
+            Link::Receiver(Some(1)),
+            75,
+            Some(0xC54D),
+        )];
+        let hub = vec![entry("Logitech MX Keys S", Brand::Logitech, Link::Receiver(None), 40, Some(0xB369))];
+        assert_eq!(merge_hub_devices(own, hub).len(), 2);
+
+        // Different brand or different link class never pairs.
+        let own = vec![entry(
+            "Logitech device (receiver slot 1)",
+            Brand::Logitech,
+            Link::Receiver(Some(1)),
+            75,
+            Some(0xC54D),
+        )];
+        let hub = vec![entry("Razer Viper V3 Pro", Brand::Razer, Link::Receiver(None), 75, Some(0x00AB))];
+        assert_eq!(merge_hub_devices(own, hub).len(), 2);
+        let own = vec![entry(
+            "Logitech device (receiver slot 1)",
+            Brand::Logitech,
+            Link::Receiver(Some(1)),
+            75,
+            Some(0xC54D),
+        )];
+        let hub = vec![entry("Logitech MX Master 3S", Brand::Logitech, Link::Bluetooth, 75, Some(0xB034))];
+        assert_eq!(merge_hub_devices(own, hub).len(), 2);
+    }
+
+    #[test]
+    fn placeholder_and_base_name_recognition() {
+        assert!(is_generic_name("Logitech device (receiver slot 3)"));
+        assert!(is_generic_name("Logitech device"));
+        assert!(is_generic_name("Razer device (PID 00AB)"));
+        assert!(is_generic_name("HID device (046D:C54D)"));
+        assert!(!is_generic_name("Logitech G PRO X SUPERLIGHT 2"));
+        assert_eq!(base_name("Buds Pro (L 80%, R 75%)"), "Buds Pro");
+        assert_eq!(base_name("MX Master 3S"), "MX Master 3S");
+    }
+}

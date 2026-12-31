@@ -399,6 +399,11 @@
     "battery.updatedJustNow": "Updated just now",
     "battery.updatedMinutesAgo": "Updated {n} min ago",
     "battery.updatedHoursAgo": "Updated {n} h ago",
-    "battery.lowAlert": "{name} is low on battery ({pct}%). Time to charge it."
+    "battery.lowAlert": "{name} is low on battery ({pct}%). Time to charge it.",
+    "battery.widgetGroup": "Taskbar battery",
+    "battery.widgetSize": "Size",
+    "battery.widgetSizeDesc": "How big the device icons and percentages on the taskbar draw",
+    "battery.widgetOffset": "Position",
+    "battery.widgetOffsetDesc": "Shift the taskbar battery strip left (negative) or right (positive)"
   }
 }

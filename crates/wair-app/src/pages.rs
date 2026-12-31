@@ -15,7 +15,7 @@ use wair_core::session::Session;
 use wair_audio::mixer::MixerState;
 use wair_audio::models::catalog::{self, MicOption};
 use wair_audio::pipeline::MicStatus;
-use wair_core::settings::{Capabilities, HeartOverlay, MAX_DUCK_PERCENT, MIN_DUCK_PERCENT, MicMode, MicSide, StemModes};
+use wair_core::settings::{BatteryWidget, Capabilities, HeartOverlay, MAX_DUCK_PERCENT, MIN_DUCK_PERCENT, MicMode, MicSide, StemModes};
 
 mod battery_page;
 mod hotkeys_page;
@@ -604,6 +604,10 @@ pub enum Slide {
     Mixer(String, i32),
     /// The heart-rate overlay's size.
     HeartScale(i32),
+    /// The taskbar battery strip's size.
+    BatteryScale(i32),
+    /// The taskbar battery strip's horizontal shift.
+    BatteryOffset(i32),
 }
 
 impl Slide {
@@ -620,6 +624,8 @@ impl Slide {
                 }
             }
             Slide::HeartScale(v) => snap.prefs.heart_overlay.scale = *v,
+            Slide::BatteryScale(v) => snap.prefs.battery_widget.scale = *v,
+            Slide::BatteryOffset(v) => snap.prefs.battery_widget.offset_x = *v,
         }
     }
 }
@@ -772,6 +778,7 @@ pub fn windows(pair: Option<&Pair>, prefs: &Prefs, service: &ServiceView, p: &Pa
         rows.remove(0);
     }
     out.extend(group("app-settings", Some("app.name"), rows, p));
+    out.extend(group("battery-widget", Some("battery.widgetGroup"), battery_widget_rows(&prefs.battery_widget), p));
     if !limited && pair.is_some_and(|d| d.model.capabilities.has(Capabilities::HEART_RATE)) {
         out.extend(group("heart-overlay", Some("overlay.group"), heart_overlay_rows(&prefs.heart_overlay), p));
     }
@@ -1095,6 +1102,43 @@ fn overlay_size_row(scale: i32) -> El {
                 }
             }))
             .child(slider_value(scale)))
+}
+
+/// The taskbar battery strip: its size and horizontal position, both live
+/// while the slider drags and stored when let go.
+fn battery_widget_rows(b: &BatteryWidget) -> Vec<El> {
+    let scale_range = Range { min: BatteryWidget::MIN_SCALE, max: BatteryWidget::MAX_SCALE, step: 10 };
+    let offset_range = Range { min: BatteryWidget::MIN_OFFSET_X, max: BatteryWidget::MAX_OFFSET_X, step: 10 };
+    let (scale_title, offset_title) = (t("battery.widgetSize"), t("battery.widgetOffset"));
+    let offset = b.offset_x;
+    vec![
+        col().key("battery-widget-size-row").w_full().px(16.0).py(12.0).gap(10.0)
+            .child(texts(&scale_title, Some(&t("battery.widgetSizeDesc"))))
+            .child(row().w_full().gap(12.0).center_y()
+                .child(slider("battery-widget-size", &scale_title, b.scale, scale_range, move |s, v, done| {
+                    let slide = Slide::BatteryScale(v);
+                    slide.patch(&mut s.snap);
+                    s.slide = (!done).then_some(slide);
+                    crate::battery_widget::set_layout(v, s.snap.prefs.battery_widget.offset_x);
+                    if done {
+                        command(move |c| c.set_battery_widget(move |b| b.scale = v));
+                    }
+                }))
+                .child(slider_value(b.scale))),
+        col().key("battery-widget-offset-row").w_full().px(16.0).py(12.0).gap(10.0)
+            .child(texts(&offset_title, Some(&t("battery.widgetOffsetDesc"))))
+            .child(row().w_full().gap(12.0).center_y()
+                .child(slider("battery-widget-offset", &offset_title, offset, offset_range, move |s, v, done| {
+                    let slide = Slide::BatteryOffset(v);
+                    slide.patch(&mut s.snap);
+                    s.slide = (!done).then_some(slide);
+                    crate::battery_widget::set_layout(s.snap.prefs.battery_widget.scale, v);
+                    if done {
+                        command(move |c| c.set_battery_widget(move |b| b.offset_x = v));
+                    }
+                }))
+                .child(label(&format!("{offset}px"), 13.0, 600.0, ui::ink().alpha(0.7)).w(52.0).align(Align::End))),
+    ]
 }
 
 /// The overlay's corner, two over two as on the screen; none is picked once it was dragged.
