@@ -15,6 +15,7 @@
 //! strip. A vertical taskbar gets a best-effort placement above the
 //! notification area.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -32,7 +33,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowExW, FindWindowW,
     GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, GetWindowRect, HWND_TOP,
-    IsWindow, KillTimer, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
+    IsWindow, IsWindowVisible, KillTimer, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SW_HIDE,
     SW_SHOWNOACTIVATE, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
     ULW_ALPHA, UpdateLayeredWindow, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -83,7 +84,7 @@ pub fn taskbar_metrics() -> Option<(i32, u32)> {
             return None;
         }
         let dpi = GetDpiForWindow(bar);
-        Some(((r.bottom - r.top).max(1), if dpi == 0 { 96 } else { dpi }))
+        Some((r.bottom.saturating_sub(r.top).clamp(1, 512), if dpi == 0 { 96 } else { dpi }))
     }
 }
 
@@ -154,6 +155,12 @@ struct State {
     tooltip: HWND,
     hover_region: Option<usize>,
     taskbar_created: u32,
+    /// Bumped on every new frame, so the 2-second timer can skip re-placing
+    /// and re-painting a strip that has not moved or changed (churning
+    /// SetWindowPos on a child of Explorer's taskbar while the user drags
+    /// the position slider is asking for trouble).
+    generation: u64,
+    last_placed: Option<(u64, i32, i32, i32, i32)>,
 }
 
 fn run(rx: Receiver<Msg>, hwnd_tx: Sender<isize>, on_click: Box<dyn Fn() + Send>) {
@@ -173,6 +180,8 @@ fn run(rx: Receiver<Msg>, hwnd_tx: Sender<isize>, on_click: Box<dyn Fn() + Send>
             tooltip: std::ptr::null_mut(),
             hover_region: None,
             taskbar_created,
+            generation: 0,
+            last_placed: None,
         });
         state.ensure_window();
         let _ = hwnd_tx.send(state.hwnd as isize);
@@ -280,7 +289,10 @@ impl State {
             if GetWindowRect(self.bar, &mut bar) == 0 {
                 return;
             }
-            let (bar_w, bar_h) = (bar.right - bar.left, bar.bottom - bar.top);
+            let (bar_w, bar_h) = (bar.right.saturating_sub(bar.left), bar.bottom.saturating_sub(bar.top));
+            if bar_w <= 0 || bar_h <= 0 {
+                return;
+            }
             let notify = FindWindowExW(
                 self.bar,
                 std::ptr::null_mut(),
@@ -291,25 +303,24 @@ impl State {
             if !notify.is_null() {
                 GetWindowRect(notify, &mut anchor);
             }
+            if !frame_sane(&frame) {
+                ShowWindow(self.hwnd, SW_HIDE);
+                return;
+            }
             let (w, h) = (frame.width as i32, frame.height as i32);
             let dpi = GetDpiForWindow(self.bar);
             let dpi = if dpi == 0 { 96 } else { dpi } as i32;
-            // A small gap from the notification area by default; the user's
-            // offset (DIPs) shifts from there, clamped inside the bar so the
-            // strip stays reachable whatever the setting.
-            let gap = 4 * dpi / 96;
-            let shift = frame.offset_x * dpi / 96;
-            let (x, y) = if bar_w >= bar_h {
-                // Horizontal taskbar: right-aligned against the notification
-                // area, vertically centred in the bar.
-                let x = (anchor.left - bar.left - gap - w + shift).clamp(0, (bar_w - w).max(0));
-                (x, ((bar_h - h) / 2).max(0))
-            } else {
-                // Vertical taskbar: above the notification area, centred;
-                // the offset shifts along the bar.
-                let y = (anchor.top - bar.top - gap - h + shift).clamp(0, (bar_h - h).max(0));
-                (((bar_w - w) / 2).max(0), y)
-            };
+            let (x, y) = place(
+                bar_w, bar_h,
+                anchor.left.saturating_sub(bar.left),
+                anchor.top.saturating_sub(bar.top),
+                w, h, frame.offset_x, dpi,
+            );
+            let placed = (self.generation, x, y, w, h);
+            if self.last_placed == Some(placed) && IsWindowVisible(self.hwnd) != 0 {
+                return;
+            }
+            self.last_placed = Some(placed);
             SetWindowPos(self.hwnd, HWND_TOP, x, y, w, h, 0x0010 /* SWP_NOACTIVATE */);
             paint_layered(self.hwnd, &frame);
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -319,8 +330,14 @@ impl State {
     fn drain(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Show(frame) => self.frame = Some(frame),
-                Msg::Hide => self.frame = None,
+                Msg::Show(frame) => {
+                    self.frame = Some(frame);
+                    self.generation = self.generation.wrapping_add(1);
+                }
+                Msg::Hide => {
+                    self.frame = None;
+                    self.last_placed = None;
+                }
             }
         }
         self.place_and_paint();
@@ -363,8 +380,8 @@ impl State {
             // clamped to the strip's span.
             let mut strip = RECT::default();
             GetWindowRect(self.hwnd, &mut strip);
-            let centre = strip.left + (r.x0 + r.x1) / 2;
-            let x = (centre - tw / 2).clamp(strip.left - tw / 3, strip.right - tw * 2 / 3);
+            let centre = strip.left.saturating_add(r.x0.saturating_add(r.x1) / 2);
+            let x = tooltip_x(centre, tw, strip.left, strip.right);
             let y = strip.top - th - 6 * dpi / 96;
             let tip = Frame { width: tw as u32, height: th as u32, bgra: pixels, regions: Vec::new(), offset_x: 0, tooltip_bg: bg, tooltip_fg: fg };
             SetWindowPos(self.tooltip, HWND_TOP, x, y, tw, th, 0x0010);
@@ -389,6 +406,9 @@ unsafe fn paint_layered(hwnd: HWND, frame: &Frame) {
     // SAFETY: caller owns the window; the DIB section matches the frame size
     // and the pixel copy is bounded by both.
     unsafe {
+        if !frame_sane(frame) {
+            return;
+        }
         let screen = GetDC(std::ptr::null_mut());
         let dc = CreateCompatibleDC(screen);
         let info = BITMAPINFO {
@@ -406,7 +426,7 @@ unsafe fn paint_layered(hwnd: HWND, frame: &Frame) {
         let mut bits: *mut c_void = std::ptr::null_mut();
         let dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
         if !dib.is_null() && !bits.is_null() {
-            let len = (frame.width * frame.height * 4) as usize;
+            let len = (frame.width as usize) * (frame.height as usize) * 4;
             std::ptr::copy_nonoverlapping(frame.bgra.as_ptr(), bits as *mut u8, len.min(frame.bgra.len()));
             let old = SelectObject(dc, dib);
             let size = SIZE { cx: frame.width as i32, cy: frame.height as i32 };
@@ -454,7 +474,7 @@ unsafe fn render_tooltip(text: &str, bg: u32, fg: u32, dpi: i32) -> (i32, i32, V
         DrawTextW(dc, wide_text.as_mut_ptr(), -1, &mut rect, DT_CALCRECT | DT_LEFT | DT_TOP | DT_NOPREFIX);
         let pad_x = 10 * dpi / 96;
         let pad_y = 6 * dpi / 96;
-        let (w, h) = (rect.right - rect.left + pad_x * 2, rect.bottom - rect.top + pad_y * 2);
+        let (w, h) = ((rect.right - rect.left + pad_x * 2).clamp(1, 4096), (rect.bottom - rect.top + pad_y * 2).clamp(1, 512));
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -485,7 +505,7 @@ unsafe fn render_tooltip(text: &str, bg: u32, fg: u32, dpi: i32) -> (i32, i32, V
         SetTextColor(dc, rgb_to_colorref(fg));
         let mut text_rect = RECT { left: pad_x, top: pad_y, right: w - pad_x, bottom: h - pad_y };
         DrawTextW(dc, wide_text.as_mut_ptr(), -1, &mut text_rect, DT_LEFT | DT_TOP | DT_NOPREFIX);
-        let len = (w * h * 4) as usize;
+        let len = (w as usize) * (h as usize) * 4;
         let mut pixels = vec![0u8; len];
         std::ptr::copy_nonoverlapping(bits as *const u8, pixels.as_mut_ptr(), len);
         // GDI leaves alpha at 0; the tooltip is opaque.
@@ -502,6 +522,51 @@ unsafe fn render_tooltip(text: &str, bg: u32, fg: u32, dpi: i32) -> (i32, i32, V
     }
 }
 
+
+/// A frame worth painting: non-empty, bounded, and carrying enough pixels.
+/// Anything else hides the strip instead of handing Explorer a zero or
+/// absurd layered window.
+fn frame_sane(frame: &Frame) -> bool {
+    if frame.width == 0 || frame.height == 0 || frame.width > 8192 || frame.height > 512 {
+        return false;
+    }
+    let need = (frame.width as usize).checked_mul(frame.height as usize).and_then(|n| n.checked_mul(4));
+    need.is_some_and(|n| frame.bgra.len() >= n)
+}
+
+/// Strip position inside the bar. `anchor_x`/`anchor_y` are the notification
+/// area's left/top relative to the bar's origin. All arithmetic saturates
+/// and the result is clamped inside the bar, so extreme offsets, a bar
+/// narrower than the strip, or a bogus anchor can only pin the strip to an
+/// edge — never produce a negative size or an off-bar coordinate.
+fn place(bar_w: i32, bar_h: i32, anchor_x: i32, anchor_y: i32, w: i32, h: i32, offset_x: i32, dpi: i32) -> (i32, i32) {
+    let dpi = dpi.clamp(48, 768);
+    // A small gap from the notification area by default; the user's offset
+    // (DIPs) shifts from there.
+    let gap = 4_i32.saturating_mul(dpi) / 96;
+    let shift = offset_x.clamp(-4096, 4096).saturating_mul(dpi) / 96;
+    if bar_w >= bar_h {
+        // Horizontal taskbar: right-aligned against the notification area,
+        // vertically centred in the bar.
+        let x = anchor_x.saturating_sub(gap).saturating_sub(w).saturating_add(shift);
+        (x.clamp(0, bar_w.saturating_sub(w).max(0)), (bar_h.saturating_sub(h) / 2).max(0))
+    } else {
+        // Vertical taskbar: above the notification area, centred; the
+        // offset shifts along the bar.
+        let y = anchor_y.saturating_sub(gap).saturating_sub(h).saturating_add(shift);
+        ((bar_w.saturating_sub(w) / 2).max(0), y.clamp(0, bar_h.saturating_sub(h).max(0)))
+    }
+}
+
+/// Tooltip left edge for a hovered region's centre. The old inline clamp
+/// panicked (`min > max`) whenever the strip was narrower than a third of
+/// the tooltip — reachable by hovering a one-device strip.
+fn tooltip_x(centre: i32, tw: i32, strip_left: i32, strip_right: i32) -> i32 {
+    let lo = strip_left.saturating_sub(tw / 3);
+    let hi = strip_right.saturating_sub(tw.saturating_mul(2) / 3).max(lo);
+    centre.saturating_sub(tw / 2).clamp(lo, hi)
+}
+
 fn rgb_to_colorref(rgb: u32) -> u32 {
     ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
 }
@@ -510,6 +575,26 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     // SAFETY: GWLP_USERDATA holds the State pointer set at creation; messages
     // arrive on the owning thread. The tooltip window has no user data and
     // falls through to DefWindowProcW.
+    // SetWindowPos/ShowWindow/DestroyWindow below dispatch messages to this
+    // procedure synchronously; without a guard that re-enters with a second
+    // `&mut State` alive (aliasing UB, and a plausible crash while the
+    // position slider moves the strip every tick). Nested messages are
+    // dropped to the default procedure — the outer call finishes the work.
+    thread_local! {
+        static DEPTH: Cell<u32> = const { Cell::new(0) };
+    }
+    if DEPTH.with(|d| d.get()) > 0 {
+        // SAFETY: default handling needs no state.
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
+    DEPTH.with(|d| d.set(1));
+    let result = unsafe { wnd_proc_inner(hwnd, msg, wparam, lparam) };
+    DEPTH.with(|d| d.set(0));
+    result
+}
+
+unsafe fn wnd_proc_inner(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: as `wnd_proc`; the reentrancy guard there keeps `state` unique.
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
         if ptr.is_null() {
@@ -580,5 +665,49 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{frame_sane, place, tooltip_x, Frame};
+
+    #[test]
+    fn extreme_offsets_pin_to_bar_edges() {
+        // 1920x48 bar, notification area at x=1700, strip 200x48.
+        assert_eq!(place(1920, 48, 1700, 0, 200, 48, 0, 96), (1496, 0));
+        assert_eq!(place(1920, 48, 1700, 0, 200, 48, -600, 96).0, 896);
+        assert_eq!(place(1920, 48, 1700, 0, 200, 48, 600, 96).0, 1720);
+        assert_eq!(place(1920, 48, 1700, 0, 200, 48, i32::MAX, 96).0, 1720);
+        assert_eq!(place(1920, 48, 1700, 0, 200, 48, i32::MIN, 96).0, 0);
+        // High DPI doubles the shift, still clamped.
+        assert_eq!(place(3840, 96, 3400, 0, 400, 96, 600, 192).0, 3440);
+    }
+
+    #[test]
+    fn narrow_bar_and_wide_strip_never_negative() {
+        assert_eq!(place(300, 48, 280, 0, 500, 48, -600, 96), (0, 0));
+        assert_eq!(place(300, 48, 280, 0, 500, 48, 600, 96), (0, 0));
+        assert_eq!(place(48, 1080, 0, 900, 48, 200, -600, 96), (0, 96));
+        assert_eq!(place(0, 0, 0, 0, 200, 48, 600, 96), (0, 0));
+        assert_eq!(place(1920, 48, -5000, 0, 200, 48, 0, 96).0, 0);
+    }
+
+    #[test]
+    fn tooltip_x_never_panics_on_narrow_strip() {
+        // Strip 100 wide, tooltip 400: old clamp bounds were inverted.
+        let x = tooltip_x(1050, 400, 1000, 1100);
+        assert!((1000 - 400 / 3..=1100).contains(&x));
+        assert_eq!(tooltip_x(0, 400, 0, 0), -400 / 3);
+    }
+
+    #[test]
+    fn frame_sane_rejects_empty_and_short() {
+        let f = |w, h, n| Frame { width: w, height: h, bgra: vec![0; n], regions: Vec::new(), offset_x: 0, tooltip_bg: 0, tooltip_fg: 0 };
+        assert!(frame_sane(&f(10, 10, 400)));
+        assert!(!frame_sane(&f(0, 10, 0)));
+        assert!(!frame_sane(&f(10, 0, 0)));
+        assert!(!frame_sane(&f(10, 10, 399)));
+        assert!(!frame_sane(&f(100_000, 10, 0)));
     }
 }

@@ -312,7 +312,7 @@ pub struct BatteryWidget {
     /// at 100 the glyphs nearly fill the bar.
     pub scale: i32,
     /// Horizontal shift from the default spot left of the notification area, in DIPs
-    /// (-200 to 200); positive moves right, towards the notification area.
+    /// (-600 to 600); positive moves right, towards the notification area.
     pub offset_x: i32,
 }
 
@@ -320,8 +320,8 @@ impl BatteryWidget {
     pub const MIN_SCALE: i32 = 50;
     pub const MAX_SCALE: i32 = 150;
     pub const DEFAULT_SCALE: i32 = 70;
-    pub const MIN_OFFSET_X: i32 = -200;
-    pub const MAX_OFFSET_X: i32 = 200;
+    pub const MIN_OFFSET_X: i32 = -600;
+    pub const MAX_OFFSET_X: i32 = 600;
 
     pub fn normalized(mut self) -> Self {
         self.scale = self.scale.clamp(Self::MIN_SCALE, Self::MAX_SCALE);

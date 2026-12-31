@@ -240,7 +240,7 @@ impl Layout {
 fn render(entries: &[Entry], light: bool, height: i32, _dpi: u32, scale: i32, offset_x: i32) -> Frame {
     let layout = Layout::new(height, scale);
     let width: f32 = entries.iter().map(|e| layout.entry_w(e.percent)).sum();
-    let (w, h) = (width.ceil() as u32, height.max(1) as u32);
+    let (w, h) = ((width.ceil() as u32).clamp(1, 4096), height.clamp(1, 512) as u32);
     let mut regions = Vec::new();
     let bgra = Pixmap::new(w, h).map(|mut pixmap| {
         // Alpha 1 everywhere: invisible, but a layered window hit-tests by
@@ -270,7 +270,13 @@ fn render(entries: &[Entry], light: bool, height: i32, _dpi: u32, scale: i32, of
     Frame {
         width: w,
         height: h,
-        bgra: bgra.unwrap_or_default(),
+        // Always exactly w*h*4: a short buffer must never reach the
+        // layered-window paint.
+        bgra: {
+            let mut px = bgra.unwrap_or_default();
+            px.resize((w as usize) * (h as usize) * 4, 0);
+            px
+        },
         regions,
         offset_x,
         tooltip_bg: if light { 0xF9F9F9 } else { 0x2C2C2C },
