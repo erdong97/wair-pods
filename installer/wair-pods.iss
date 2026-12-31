@@ -567,7 +567,7 @@ begin
     // No desktop shortcut: usbip-win2 is a part of wair-pods, not an app the user opens.
     if not Exec(ExpandConstant('{tmp}\' + UsbipSetup), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!desktopicon" ' +
       '/LOG="' + LogFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Result := FmtMessage(Msg('UsbipInstallFailed'), [SysErrorMessage(Code)]);
+      Result := FmtMessage(Msg('UsbipInstallFailed'), [SysErrorMessage(Code)])
     else begin
       Log(Format('usbip-win2 installer exit code: %d', [Code]));
       if UsbipInstalled then begin
