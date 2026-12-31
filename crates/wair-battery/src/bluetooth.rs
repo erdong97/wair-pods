@@ -98,6 +98,7 @@ pub fn scan_bluetooth(already: &[DeviceBattery]) -> (Vec<DeviceBattery>, Interfa
             continue;
         }
         out.push(DeviceBattery {
+            kind: crate::infer_kind(&name, None),
             name,
             brand: Brand::Bluetooth,
             link: Link::Bluetooth,

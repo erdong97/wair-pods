@@ -42,6 +42,7 @@ pub mod runtime;
 pub mod service_status;
 pub mod sound;
 pub mod startup;
+pub mod taskbar_widget;
 pub mod theme;
 
 /// A wide, NUL-terminated copy of `s`.

@@ -45,6 +45,71 @@ impl Brand {
     }
 }
 
+
+/// What sort of device it is, for the icon beside its level. The BatteryHub
+/// chain reports this directly; the self-written readers infer it from the
+/// model name (see [`infer_kind`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeviceKind {
+    Mouse,
+    Keyboard,
+    Earbuds,
+    Headset,
+    Gamepad,
+    Speaker,
+    #[default]
+    Other,
+}
+
+/// Guesses the kind from a display/model name. Deliberately conservative:
+/// well-known model families and plain words only, `Other` when unsure —
+/// a wrong icon is worse than a generic one. Per-bud levels mean earbuds
+/// whatever the name says.
+pub fn infer_kind(name: &str, buds: Option<&BudsLevel>) -> DeviceKind {
+    if buds.is_some_and(BudsLevel::has_levels) {
+        return DeviceKind::Earbuds;
+    }
+    let n = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if has(&["buds", "earbuds", "airpods", "耳机"]) && !has(&["headset", "headphone"]) {
+        // "Buds" alone is earbuds; a headset naming itself buds is rare.
+        if has(&["buds", "earbuds", "airpods"]) {
+            return DeviceKind::Earbuds;
+        }
+    }
+    if has(&[
+        "headset", "headphone", "kraken", "blackshark", "barracuda", "nari", "thresher",
+        "arctis", "hyperx cloud", "cloud ", "g pro x", "g733", "g435", "头戴",
+    ]) {
+        return DeviceKind::Headset;
+    }
+    if has(&[
+        "keyboard", "keys", "keychron", "huntsman", "blackwidow", "deathstalker", "ornata",
+        "g915", "g913", "g815", "mx keys", "k380", "k480", "k580", "k780", "k850", "k860",
+        "键盘",
+    ]) {
+        return DeviceKind::Keyboard;
+    }
+    if has(&[
+        "controller", "gamepad", "dualsense", "dualshock", "xbox", "wolverine", "raiju",
+        "手柄",
+    ]) {
+        return DeviceKind::Gamepad;
+    }
+    if has(&["speaker", "soundbar", "音箱", "音响"]) {
+        return DeviceKind::Speaker;
+    }
+    if has(&[
+        "mouse", "mx master", "mx anywhere", "m720", "m590", "m585", "m650", "m750", "m331",
+        "m337", "m350", "m220", "g502", "g903", "g900", "g703", "g603", "g304", "g305",
+        "g pro wireless", "g pro x superlight", "superlight", "viper", "deathadder",
+        "basilisk", "naga", "mamba", "orochi", "atheris", "鼠标",
+    ]) {
+        return DeviceKind::Mouse;
+    }
+    DeviceKind::Other
+}
+
 /// How the device reaches the PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Link {
@@ -131,6 +196,7 @@ impl BudsLevel {
 pub struct DeviceBattery {
     /// Display name: the HID product string, a known model name, or a generic label.
     pub name: String,
+    pub kind: DeviceKind,
     pub brand: Brand,
     pub link: Link,
     /// Charge in percent, when the device reported one. For earbuds with
@@ -455,9 +521,18 @@ fn batteryhub_devices() -> Vec<DeviceBattery> {
                 BudsLevel::from_raw(b.left, b.right, b.left_charging, b.right_charging, b.case)
             });
             let name = hub_display_name(&s.name, &s.detail, &s.level_text, s.percent, buds.as_ref());
-            let _ = s.kind == DeviceKind::Other;
+            let kind = match s.kind {
+                DeviceKind::Mouse => crate::DeviceKind::Mouse,
+                DeviceKind::Keyboard => crate::DeviceKind::Keyboard,
+                DeviceKind::Earbuds => crate::DeviceKind::Earbuds,
+                DeviceKind::Headset => crate::DeviceKind::Headset,
+                DeviceKind::Gamepad => crate::DeviceKind::Gamepad,
+                DeviceKind::Speaker => crate::DeviceKind::Speaker,
+                _ => infer_kind(&name, buds.as_ref()),
+            };
             DeviceBattery {
                 name,
+                kind,
                 brand,
                 link,
                 percent: hub_percent(s.percent, buds.as_ref()),
@@ -477,6 +552,7 @@ mod low_battery_tests {
     fn device(name: &str, percent: Option<u8>, charging: Option<bool>) -> DeviceBattery {
         DeviceBattery {
             name: name.to_string(),
+            kind: DeviceKind::Mouse,
             brand: Brand::Logitech,
             link: Link::Receiver(None),
             percent,
@@ -691,6 +767,7 @@ mod buds_tests {
             let buds = BudsLevel::from_raw(left, right, false, false, None);
             DeviceBattery {
                 name: "Buds Pro".to_string(),
+                kind: DeviceKind::Earbuds,
                 brand: Brand::Bluetooth,
                 link: Link::Bluetooth,
                 percent: hub_percent(-1, Some(&buds)),
@@ -707,4 +784,18 @@ mod buds_tests {
             vec![LowBatteryAlert { name: "Buds Pro".into(), percent: 15 }]
         );
     }
+    #[test]
+    fn kind_is_inferred_from_model_names() {
+        assert_eq!(infer_kind("MX Master 3S", None), DeviceKind::Mouse);
+        assert_eq!(infer_kind("Razer Viper V3 Pro", None), DeviceKind::Mouse);
+        assert_eq!(infer_kind("MX Keys S", None), DeviceKind::Keyboard);
+        assert_eq!(infer_kind("Razer BlackWidow V4", None), DeviceKind::Keyboard);
+        assert_eq!(infer_kind("Galaxy Buds3 Pro", None), DeviceKind::Earbuds);
+        assert_eq!(infer_kind("Razer Kraken V3 Pro", None), DeviceKind::Headset);
+        assert_eq!(infer_kind("Xbox Wireless Controller", None), DeviceKind::Gamepad);
+        assert_eq!(infer_kind("Logitech device (receiver slot 2)", None), DeviceKind::Other);
+        let buds = BudsLevel::from_raw(80, 75, false, false, None);
+        assert_eq!(infer_kind("Mystery", Some(&buds)), DeviceKind::Earbuds);
+    }
 }
+

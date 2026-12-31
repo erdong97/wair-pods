@@ -512,6 +512,7 @@ fn scan_logitech(interfaces: &[Interface], diags: &mut [InterfaceDiag], out: &mu
                 iface.product.clone()
             };
             out.push(DeviceBattery {
+                kind: crate::infer_kind(&name, None),
                 name,
                 brand: Brand::Logitech,
                 link: if receiver && index != 0xFF { Link::Receiver(Some(index)) } else { Link::Bluetooth },
@@ -610,6 +611,7 @@ fn scan_razer(interfaces: &[Interface], diags: &mut [InterfaceDiag], out: &mut V
                 None => format!("Razer device (PID {:04X})", iface.product_id),
             };
             out.push(DeviceBattery {
+                kind: crate::infer_kind(&name, None),
                 name,
                 brand: Brand::Razer,
                 link: Link::Receiver(None),
@@ -691,12 +693,14 @@ fn scan_generic(interfaces: &[Interface], diags: &mut [InterfaceDiag], out: &mut
             break;
         }
         if let Some(percent) = found {
+            let name = if iface.product.is_empty() {
+                format!("HID device ({:04X}:{:04X})", iface.vendor_id, iface.product_id)
+            } else {
+                iface.product.clone()
+            };
             out.push(DeviceBattery {
-                name: if iface.product.is_empty() {
-                    format!("HID device ({:04X}:{:04X})", iface.vendor_id, iface.product_id)
-                } else {
-                    iface.product.clone()
-                },
+                kind: crate::infer_kind(&name, None),
+                name,
                 brand: Brand::Generic,
                 link: Link::Usb,
                 percent: Some(percent),

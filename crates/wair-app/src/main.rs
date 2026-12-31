@@ -23,7 +23,7 @@
 
 mod audio;
 mod backend;
-mod battery_tray;
+mod battery_widget;
 mod case_popup;
 mod external;
 mod heart_overlay;
@@ -1031,10 +1031,10 @@ fn main() {
             log::warn!("tray icon not created: {e:?}");
         }
         TRAY.set(Mutex::new(tray.ok())).ok();
-        // One tray icon per wireless device with its charge on it, resident from
-        // launch (also in `--startup` runs); demo and headless runs build none.
+        // Device battery levels on the taskbar strip, resident from launch
+        // (also in `--startup` runs); demo and headless runs build none.
         if !demo && !headless {
-            battery_tray::start(handle.clone());
+            battery_widget::start(handle.clone());
         }
         if demo {
             tray_follow(&demo_state().snap);
