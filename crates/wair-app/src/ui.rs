@@ -152,7 +152,10 @@ icon16!(MIC_VOICE, r#"<path d="M8 3.5v9M5.5 5.75v4.5M10.5 5.75v4.5M3 7.5v1M13 7.
 icon16!(MIC_WIDE, r#"<path d="M2.5 5v6M5.25 3.25v9.5M8 5v6M10.75 3.25v9.5M13.5 5v6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#);
 icon16!(WARN16, r#"<path d="M7.13 2.6a1 1 0 0 1 1.74 0l5.4 9.4a1 1 0 0 1-.87 1.5H2.6a1 1 0 0 1-.87-1.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 6.25v3M8 11.25v.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"#);
 
-icon_svg!(CLOSE, r#"<path d="M7 7l10 10M17 7L7 17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>"#);
+icon_svg!(FOLLOW_PLAY, r#"<path d="M6 4.7a1.3 1.3 0 0 1 2-1.1l12 7.3a1.3 1.3 0 0 1 0 2.2L8 20.4a1.3 1.3 0 0 1-2-1.1Z" fill="currentColor"/>"#);
+icon_svg!(FOLLOW_PAUSE, r#"<rect x="5" y="4" width="5" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="5" height="16" rx="1" fill="currentColor"/>"#);
+icon_svg!(EXPAND, r#"<path d="M8 4l10 8-10 8z" fill="currentColor"/>"#);
+icon_svg!(COLLAPSE, r#"<path d="M4 8l8 10 8-10z" fill="currentColor"/>"#);
 icon_svg!(CHEVRON, r#"<path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#);
 icon_svg!(BACK, r#"<path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>"#);
 icon_svg!(CHECK, r#"<path d="M5.5 12.5l4.2 4.2L18.5 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>"#);
@@ -214,6 +217,13 @@ pub fn battery_ring(pct: u8, charging: bool, p: &Pal) -> El {
 
 // ---- buttons ----------------------------------------------------------------------------------
 
+/// Draw the arc at the current frame angle even when the overlay skips transform animations.
+pub fn connection_spinner(c: Color, seconds: f64) -> El {
+    let angle = (seconds.rem_euclid(0.9) / 0.9) as f32 * TAU;
+    el().key("connection-spinner").size(16.0, 16.0)
+        .shape(Shape::new().stroke(arc(8.0, 6.5, angle, angle + PI * 1.45), 2.2, c))
+}
+
 /// A small spinning arc for busy buttons.
 pub fn spinner(c: Color) -> El {
     el().size(16.0, 16.0)
@@ -243,10 +253,4 @@ pub fn subtle(key: &str, title: &str, p: &Pal) -> El {
     row().key(key).w_full().h(40.0).radius(20.0).continuous_corners().center()
         .fill(p.subtle).hover(p.ink.alpha(0.05)).role("button").label(title)
         .child(label(title, 14.0, 600.0, p.ink.alpha(0.82)))
-}
-
-pub fn icon_button(key: &str, glyph: &'static Icon, a11y: &str, p: &Pal) -> El {
-    el().key(key).size(28.0, 28.0).radius(14.0).center()
-        .fill(p.subtle).hover(p.ink.alpha(0.06)).role("button").label(a11y)
-        .child(icon(glyph, 14.0).color(p.ink.alpha(0.6)))
 }

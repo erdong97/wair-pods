@@ -11,6 +11,9 @@ pub const UPDATE_NOW: u8 = 0x25;
 pub const APP_STARTED: u8 = 0x26;
 pub const SET_HD_VOICE: u8 = 0x27;
 pub const ADVERT: u8 = 0x28;
+pub const CANCEL_DOWNLOAD: u8 = 0x29;
+pub const INSTALL_UPDATE: u8 = 0x2a;
+pub const DOWNLOAD_UPDATE: u8 = 0x2b;
 
 /// Flags of [`FromService::UpdateInfo`].
 pub const UPDATE_FLAG_AUTO: u8 = 1;
@@ -48,9 +51,10 @@ pub enum UpdateStatus {
     Idle = 0,
     Checking = 1,
     Downloading = 2,
-    /// Downloaded and verified; installs at the next app or Windows start, or on "Update now".
+    /// Verified and waiting for a separate InstallUpdate request.
     Ready = 3,
     Installing = 4,
+    Cancelling = 5,
 }
 
 impl UpdateStatus {
@@ -61,6 +65,7 @@ impl UpdateStatus {
             2 => Self::Downloading,
             3 => Self::Ready,
             4 => Self::Installing,
+            5 => Self::Cancelling,
             _ => Self::Idle,
         }
     }
@@ -69,6 +74,8 @@ impl UpdateStatus {
 /// The update state; strings are empty when not set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateInfo {
+    /// None for older services without split download and install support.
+    pub progress: Option<u8>,
     pub status: UpdateStatus,
     pub auto: bool,
     /// A check has finished since the service started.
@@ -121,6 +128,7 @@ impl FromService {
                     available: f.next().unwrap_or_default(),
                     notes_url: f.next().unwrap_or_default(),
                     error: f.next().unwrap_or_default(),
+                    progress: f.next().and_then(|s| s.parse().ok()).filter(|&p| p <= 100),
                 }))
             }
             ADVERT => {
@@ -142,7 +150,8 @@ impl FromService {
             Self::State { state, detail } => [&[STATE, *state as u8], detail.as_bytes()].concat(),
             Self::UpdateInfo(u) => {
                 let flags = (if u.auto { UPDATE_FLAG_AUTO } else { 0 }) | (if u.checked { UPDATE_FLAG_CHECKED } else { 0 });
-                let text = format!("{}\0{}\0{}\0{}", u.installed, u.available, u.notes_url, u.error);
+                let mut text = format!("{}\0{}\0{}\0{}", u.installed, u.available, u.notes_url, u.error);
+                if let Some(percent) = u.progress { text.push('\0'); text.push_str(&percent.to_string()); }
                 [&[UPDATE_INFO, u.status as u8, flags], text.as_bytes()].concat()
             }
             Self::Advert(a) => encode_advert(a.address, a.kind, a.rssi, &a.data),
@@ -169,6 +178,9 @@ pub enum ToService {
     SetAutoUpdate(bool),
     CheckUpdate,
     UpdateNow,
+    DownloadUpdate,
+    CancelDownload,
+    InstallUpdate,
     /// The app started: a downloaded update installs now.
     AppStarted,
     /// HD voice for a pair, kept across restarts.
@@ -183,6 +195,9 @@ impl ToService {
             SET_AUTO_UPDATE => Self::SetAutoUpdate(split(m, 1)?.1[0] != 0),
             CHECK_UPDATE => Self::CheckUpdate,
             UPDATE_NOW => Self::UpdateNow,
+            DOWNLOAD_UPDATE => Self::DownloadUpdate,
+            CANCEL_DOWNLOAD => Self::CancelDownload,
+            INSTALL_UPDATE => Self::InstallUpdate,
             APP_STARTED => Self::AppStarted,
             SET_HD_VOICE => {
                 let b = split(m, 9)?.1;
@@ -198,6 +213,9 @@ impl ToService {
             Self::SetAutoUpdate(on) => vec![SET_AUTO_UPDATE, u8::from(on)],
             Self::CheckUpdate => vec![CHECK_UPDATE],
             Self::UpdateNow => vec![UPDATE_NOW],
+            Self::DownloadUpdate => vec![DOWNLOAD_UPDATE],
+            Self::CancelDownload => vec![CANCEL_DOWNLOAD],
+            Self::InstallUpdate => vec![INSTALL_UPDATE],
             Self::AppStarted => vec![APP_STARTED],
             Self::SetHdVoice { address, on } => {
                 let mut m = vec![SET_HD_VOICE];
@@ -227,6 +245,7 @@ mod tests {
         let idle = FromService::decode(b"\x22\x00\x01v0.4.4\0\0\0").unwrap();
         assert_eq!(idle, FromService::UpdateInfo(UpdateInfo {
             status: UpdateStatus::Idle,
+            progress: None,
             auto: true,
             checked: false,
             installed: "v0.4.4".into(),
@@ -236,6 +255,7 @@ mod tests {
         }));
         let ready = UpdateInfo {
             status: UpdateStatus::Ready,
+            progress: Some(100),
             auto: false,
             checked: true,
             installed: "0.4.4".into(),
@@ -271,6 +291,9 @@ mod tests {
             ToService::SetAutoUpdate(false),
             ToService::CheckUpdate,
             ToService::UpdateNow,
+            ToService::DownloadUpdate,
+            ToService::CancelDownload,
+            ToService::InstallUpdate,
             ToService::AppStarted,
             ToService::SetHdVoice { address: 0x40DA_5C66_8CB3, on: true },
         ] {

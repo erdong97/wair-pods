@@ -38,6 +38,12 @@ struct World {
     hands_free: Vec<(u64, bool)>,
     /// Pairs whose Hands-Free is on in Windows.
     hands_free_on: HashSet<u64>,
+    services_unreadable: bool,
+    service_queries: usize,
+    missing_stereo: bool,
+    recording: bool,
+    playing: bool,
+    audio_queries: usize,
     install_dates: HashMap<u64, u64>,
     old_entries: HashSet<(u64, u64)>,
 }
@@ -47,6 +53,7 @@ struct FakeWindows {
     world: Mutex<World>,
     manager: Mutex<Weak<ConnectionManager>>,
     pairs: Mutex<Vec<Arc<FakePair>>>,
+    on_transient: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FakeWindows {
@@ -113,6 +120,11 @@ impl Platform for FakeWindows {
         changing();
         let mut w = self.w();
         w.hands_free.push((a, enabled));
+        if let Some(on_transient) = lock(&self.on_transient).take() {
+            drop(w);
+            on_transient();
+            return Err(io::Error::from_raw_os_error(87));
+        }
         if enabled {
             w.hands_free_on.insert(a);
         } else {
@@ -121,7 +133,21 @@ impl Platform for FakeWindows {
         Ok(())
     }
 
-    fn hands_free_enabled(&self, a: u64) -> bool { self.w().hands_free_on.contains(&a) }
+    fn hands_free_enabled(&self, a: u64) -> Option<bool> {
+        let mut w = self.w();
+        w.service_queries += 1;
+        (!w.services_unreadable).then(|| w.hands_free_on.contains(&a))
+    }
+
+    fn audio_idle(&self, _: u64) -> bool {
+        let w = self.w();
+        !w.playing && !w.recording
+    }
+    fn safe_to_disable_hands_free(&self, _: u64) -> Option<bool> {
+        let mut w = self.w();
+        w.audio_queries += 1;
+        (!w.missing_stereo).then_some(!w.recording)
+    }
 
     fn install_date(&self, a: u64) -> Option<u64> { self.w().install_dates.get(&a).copied() }
     fn has_entry_dated(&self, a: u64, date: u64) -> bool { self.w().old_entries.contains(&(a, date)) }
@@ -146,7 +172,9 @@ struct Rig {
 }
 
 impl Rig {
-    fn start(setup: impl FnOnce(&FakeWindows, &Profile)) -> Rig {
+    fn start(setup: impl FnOnce(&FakeWindows, &Profile)) -> Rig { Self::with_control(true, setup) }
+
+    fn with_control(ready: bool, setup: impl FnOnce(&FakeWindows, &Profile)) -> Rig {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!("wair-conn-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
@@ -156,7 +184,7 @@ impl Rig {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         let platform: Arc<dyn Platform> = windows.clone();
-        let manager = Arc::new(ConnectionManager::start(profile.clone(), platform, FAST, move |e| {
+        let manager = Arc::new(ConnectionManager::start_with_control(profile.clone(), platform, FAST, ready, move |e| {
             lock(&log).push(match e {
                 ManagerEvent::Attached(a) => Seen::Attached(a),
                 ManagerEvent::Detached(a) => Seen::Detached(a),
@@ -189,10 +217,51 @@ impl Drop for Rig {
 fn silent_pair() -> Reply { Box::new(|m| if m == aap::HANDSHAKE { vec![data(&packet(0x06, &[0, 0]))] } else { vec![] }) }
 
 #[test]
+fn native_mode_keeps_windows_audio_and_waits_for_the_service() {
+    let rig = Rig::with_control(false, |w, _| w.add(PRO, true, PRO_PID));
+    rig.manager.link_changed(PRO, true);
+    rig.manager.follow_default_output(PRO);
+    assert!(!rig.manager.connect(PRO));
+    assert_eq!(rig.windows.opened(PRO), 0);
+    assert!(!rig.manager.is_retrying(PRO));
+    assert!(rig.windows.w().disconnects.is_empty());
+    rig.manager.set_control_ready(true);
+    rig.manager.set_control_ready(true);
+    rig.wait_attached(PRO);
+    assert_eq!(rig.windows.opened(PRO), 1);
+}
+
+#[test]
+fn service_recovery_respects_a_manual_disconnect() {
+    let rig = Rig::with_control(false, |w, _| w.add(PRO, true, PRO_PID));
+    rig.manager.hold_for_manual_connect(PRO);
+    rig.manager.set_control_ready(true);
+    rig.manager.follow_default_output(PRO);
+    assert!(!rig.manager.connect(OTHER)); // barrier for the worker
+    assert_eq!(rig.windows.opened(PRO), 0);
+    assert_eq!(rig.idle(PRO), IdleReason::UserDisconnected);
+}
+
+#[test]
+fn switching_to_native_cancels_retries_and_stale_open_errors() {
+    let rig = Rig::with_control(false, |w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.queue(PRO, (0..6).map(|_| Err(1167)));
+    });
+    rig.manager.set_control_ready(true);
+    eventually("failed and retrying", || rig.manager.open_error(PRO) == Some(1167) && rig.manager.is_retrying(PRO));
+    rig.manager.set_control_ready(false);
+    assert!(!rig.manager.connect(PRO));
+    assert!(!rig.manager.is_retrying(PRO));
+    assert_eq!(rig.manager.open_error(PRO), None);
+}
+
+#[test]
 fn startup_attaches_the_last_used_pair() {
     let rig = Rig::start(|w, p| {
         w.add(PRO, true, PRO_PID);
         w.add(OTHER, true, PRO_PID);
+        w.w().hands_free_on.insert(OTHER);
         p.set_last_used(OTHER).unwrap();
     });
     rig.wait_attached(OTHER);
@@ -227,6 +296,17 @@ fn startup_without_the_last_used_takes_any_pair_that_is_up() {
 }
 
 #[test]
+fn manual_recheck_only_queries_a_listed_missing_link() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.add(OTHER, false, PRO_PID);
+    });
+    rig.wait_attached(PRO);
+    for a in [PRO, OTHER, OTHER + 1] { rig.manager.recheck_missing_link(a); }
+    assert_eq!(rig.windows.w().rechecks, [OTHER]);
+}
+
+#[test]
 fn a_busy_channel_is_retried() {
     let rig = Rig::start(|w, _| {
         w.add(PRO, true, PRO_PID);
@@ -235,6 +315,7 @@ fn a_busy_channel_is_retried() {
     eventually("retrying", || rig.manager.is_retrying(PRO) || rig.attached().is_some());
     rig.wait_attached(PRO);
     assert_eq!(rig.windows.opened(PRO), 4);
+    assert!(!rig.manager.is_retrying(PRO));
     assert_eq!(rig.idle(PRO), IdleReason::None);
 }
 
@@ -338,6 +419,40 @@ fn a_link_that_stays_up_keeps_the_pair_held_back_until_connect() {
 }
 
 #[test]
+fn manual_hold_survives_a_refused_auto_link_drop_until_click() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, false, PRO_PID);
+        w.w().refuse_disconnect = true;
+    });
+    rig.manager.hold_for_manual_connect(PRO);
+    rig.windows.set_up(PRO, true);
+    assert!(!rig.manager.reject_auto_link(PRO));
+    assert_eq!(rig.idle(PRO), IdleReason::UserDisconnected);
+    assert_eq!(rig.windows.opened(PRO), 0);
+    rig.manager.follow_default_output(PRO);
+    assert!(rig.manager.connect(PRO));
+    assert_eq!(rig.windows.opened(PRO), 1);
+    assert_eq!(rig.attached(), Some(PRO));
+    assert_eq!(rig.idle(PRO), IdleReason::None);
+}
+
+#[test]
+fn manual_hold_blocks_link_up_and_drops_only_the_new_pair() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, false, PRO_PID);
+        w.add(OTHER, true, AIRPODS_2_PID);
+        w.w().disconnect_drops_link = true;
+    });
+    rig.wait_attached(OTHER);
+    rig.manager.hold_for_manual_connect(PRO);
+    rig.windows.set_up(PRO, true);
+    assert!(rig.manager.reject_auto_link(PRO));
+    assert_eq!(rig.windows.opened(PRO), 0);
+    assert_eq!(rig.windows.w().disconnects, [PRO]);
+    assert_eq!(rig.attached(), Some(OTHER));
+}
+
+#[test]
 fn a_refused_disconnect_attaches_the_pair_again() {
     let rig = Rig::start(|w, _| {
         w.add(PRO, true, PRO_PID);
@@ -362,6 +477,69 @@ fn sessions_without_a_report_are_reopened_three_times() {
     rig.manager.on_case_opened(PRO);
     rig.wait_attached(PRO);
     eventually("report", || rig.manager.session().unwrap().state().initial_report_done());
+}
+
+#[test]
+fn silent_control_retries_wait_for_playback_and_recording_to_end() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.w().playing = true;
+        w.queue(PRO, [Ok(silent_pair()), Ok(silent_pair()), Ok(silent_pair())]);
+    });
+    eventually("slow retry", || rig.idle(PRO) == IdleReason::AttachGaveUp && rig.manager.is_retrying(PRO));
+    thread::sleep(FAST.ms(2 * SLOW_RETRY_MS + 5000));
+    assert_eq!(rig.windows.opened(PRO), 3);
+    {
+        let mut w = rig.windows.w();
+        w.recording = true;
+        w.playing = false;
+    }
+    thread::sleep(FAST.ms(SLOW_RETRY_MS + 5000));
+    assert_eq!(rig.windows.opened(PRO), 3);
+    rig.windows.w().recording = false;
+    rig.wait_attached(PRO);
+    assert_eq!(rig.windows.opened(PRO), 4);
+    assert!(rig.windows.w().disconnects.is_empty());
+}
+
+#[test]
+fn user_can_retry_during_playback_without_changing_hands_free_on_silent_sessions() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.w().playing = true;
+        w.w().hands_free_on.insert(PRO);
+        w.queue(PRO, [Ok(silent_pair()), Ok(silent_pair()), Ok(silent_pair())]);
+    });
+    eventually("silent sessions", || rig.idle(PRO) == IdleReason::AttachGaveUp && rig.manager.is_retrying(PRO));
+    assert!(rig.windows.w().hands_free.is_empty());
+    assert!(rig.manager.connect(PRO));
+    rig.wait_attached(PRO);
+    assert_eq!(rig.windows.opened(PRO), 4);
+    assert!(rig.windows.w().disconnects.is_empty());
+}
+
+#[test]
+fn silent_control_sessions_recover_without_audio_reconnect() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.queue(PRO, [Ok(silent_pair()), Ok(silent_pair()), Ok(silent_pair())]);
+    });
+    eventually("slow retry", || rig.idle(PRO) == IdleReason::AttachGaveUp && rig.manager.is_retrying(PRO));
+    rig.wait_attached(PRO);
+    assert_eq!(rig.windows.opened(PRO), 4);
+    assert!(rig.windows.w().disconnects.is_empty());
+}
+
+#[test]
+fn busy_control_error_clears_after_the_owner_releases_the_channel() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.queue(PRO, [Err(170), Err(170), Err(170), Err(170)]);
+    });
+    eventually("busy", || rig.manager.open_error(PRO) == Some(170));
+    rig.wait_attached(PRO);
+    assert_eq!(rig.manager.open_error(PRO), None);
+    assert!(rig.windows.w().disconnects.is_empty());
 }
 
 #[test]
@@ -407,6 +585,103 @@ fn a_new_pairing_clears_remembered_capabilities() {
 
 /// The settle time at `FAST`.
 const SETTLE: Duration = Duration::from_millis(100);
+
+#[test]
+fn delayed_hands_free_task_ignores_a_session_that_has_already_switched() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.add(OTHER, false, PRO_PID);
+    });
+    rig.wait_attached(PRO);
+    let id = lock(&rig.manager.shared.current).session.as_ref().unwrap().id;
+    hands_free_on_attach(&rig.manager.shared, OTHER, id);
+    hands_free_on_attach(&rig.manager.shared, OTHER, id + 1);
+    assert!(!rig.windows.w().hands_free.iter().any(|&(a, _)| a == OTHER));
+}
+
+#[test]
+fn already_disabled_hands_free_is_not_written() {
+    let rig = Rig::start(|w, _| w.add(PRO, true, PRO_PID));
+    rig.wait_attached(PRO);
+    eventually("hands-free query", || rig.windows.w().service_queries > 0);
+    thread::sleep(SETTLE * 2);
+    let w = rig.windows.w();
+    assert!(w.hands_free.is_empty());
+    assert_eq!(w.audio_queries, 0);
+}
+
+#[test]
+fn hands_free_does_not_turn_off_on_an_unreadable_service_list() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.w().hands_free_on.insert(PRO);
+        w.w().services_unreadable = true;
+    });
+    eventually("unreadable hands-free", || rig.windows.w().service_queries >= 2);
+    assert!(rig.windows.w().hands_free.is_empty());
+    rig.windows.w().services_unreadable = false;
+    eventually("enumerated hands-free", || rig.windows.w().hands_free == [(PRO, false)]);
+}
+
+#[test]
+fn no_automatic_hands_free_change_without_a_stereo_endpoint() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.w().hands_free_on.insert(PRO);
+        w.w().missing_stereo = true;
+    });
+    eventually("bounded endpoint probes", || rig.windows.w().audio_queries == 3);
+    assert!(rig.windows.w().hands_free.is_empty());
+    assert!(rig.windows.w().hands_free_on.contains(&PRO));
+}
+
+#[test]
+fn hands_free_waits_while_recording_even_without_a_call_event() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, true, PRO_PID);
+        w.w().hands_free_on.insert(PRO);
+        w.w().recording = true;
+    });
+    eventually("recording active", || rig.windows.w().audio_queries >= 2);
+    assert!(rig.windows.w().hands_free.is_empty());
+    rig.windows.w().recording = false;
+    eventually("hands-free off", || rig.windows.w().hands_free == [(PRO, false)]);
+}
+
+#[test]
+fn automatic_retry_ignores_changed_preferences() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, false, PRO_PID);
+        w.w().hands_free_on.insert(PRO);
+    });
+    let profile = rig.profile.clone();
+    *lock(&rig.windows.on_transient) = Some(Box::new(move || {
+        let settings = HostSettings { disable_hands_free: false, ..profile.host_settings(PRO) };
+        profile.set_host_settings(PRO, settings).unwrap();
+    }));
+    rig.windows.set_up(PRO, true);
+    eventually("first attempt", || !rig.windows.w().hands_free.is_empty());
+    thread::sleep(SETTLE);
+    assert_eq!(rig.windows.w().hands_free, [(PRO, false)]);
+    assert!(rig.windows.w().hands_free_on.contains(&PRO));
+}
+
+#[test]
+fn automatic_retry_ignores_a_lost_session() {
+    let rig = Rig::start(|w, _| {
+        w.add(PRO, false, PRO_PID);
+        w.w().hands_free_on.insert(PRO);
+    });
+    let windows = Arc::downgrade(&rig.windows);
+    *lock(&rig.windows.on_transient) = Some(Box::new(move || {
+        windows.upgrade().unwrap().set_up(PRO, false);
+    }));
+    rig.windows.set_up(PRO, true);
+    eventually("session ended", || !rig.windows.w().hands_free.is_empty() && rig.attached().is_none());
+    thread::sleep(SETTLE);
+    assert_eq!(rig.windows.w().hands_free, [(PRO, false)]);
+    assert!(rig.windows.w().hands_free_on.contains(&PRO));
+}
 
 #[test]
 fn hands_free_that_is_on_goes_off_once_the_audio_is_set_up() {

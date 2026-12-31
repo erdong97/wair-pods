@@ -215,7 +215,10 @@ pub fn for_snapshot(snap: &Snapshot, light: bool) -> (Glyph, String) {
     let is_max = |address: u64| snap.pair(address).is_some_and(|p| popup::art_of(p.model.art) == "max");
     let attached = snap.attached.filter(|&a| snap.pair(a).is_some_and(|p| p.conn == Conn::Connected));
     let (Some(address), Some(live)) = (attached, snap.live.as_ref()) else {
-        return (Glyph { light, connected: false, level: None, charging: false, mic: false }, t("status.notConnected"));
+        let status = if snap.pairs.iter().any(|p| p.link_up && matches!(p.conn, Conn::AttachFailed | Conn::Reconnecting)) {
+            "status.controlUnavailable"
+        } else if snap.service.native() { "adapter.nativeTitle" } else { "status.notConnected" };
+        return (Glyph { light, connected: false, level: None, charging: false, mic: false }, t(status));
     };
     let shown = if live.headphone.percent.is_some() || is_max(address) {
         live.headphone

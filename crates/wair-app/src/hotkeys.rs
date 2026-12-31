@@ -740,6 +740,7 @@ fn connection(core: &Arc<Core>, rt: &Runtime, group: &[&str], card: &mut Card, s
     core.mark();
     match result {
         Connected::Failed => fail(&title, "toast.connectFailed"),
+        Connected::ControlUnavailable => fail(&title, "status.controlUnavailable"),
         Connected::Dropped => fail(&title, "toast.connectDropped"),
         Connected::BluetoothOff => fail(&title, "toast.bluetoothOff"),
         _ if core.connected_pair(rt) == Some(address) => done,

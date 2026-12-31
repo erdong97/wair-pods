@@ -17,6 +17,21 @@ impl log::Log for Logger {
     fn flush(&self) {}
 }
 
+/// Only lifecycle and endpoint identifiers go to disk, never audio or AAP payloads.
+pub fn diagnostic(event: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("WPods/logs")) else { return };
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    let path = dir.join("frontend.log");
+    if path.metadata().is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::rename(&path, dir.join("frontend.previous.log"));
+    }
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{time} pid={} session={:?} {event}", std::process::id(), wair_win::instance::session());
+    }
+}
+
 pub fn init() {
     static LOGGER: OnceLock<Logger> = OnceLock::new();
     if log::set_logger(LOGGER.get_or_init(|| Logger(Instant::now()))).is_ok() {

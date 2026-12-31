@@ -246,9 +246,13 @@ impl ServerPipe {
 
     /// Writes one message; waits while the outbound buffer is full.
     pub fn write(&self, message: &[u8], stop: Option<&StopToken>) -> io::Result<()> {
+        self.write_within(message, stop, None)
+    }
+
+    fn write_within(&self, message: &[u8], stop: Option<&StopToken>, timeout: Option<Duration>) -> io::Result<()> {
         let len = u32::try_from(message.len()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
         // SAFETY: the message outlives the call (io waits for it).
-        match self.io(stop, None, |ov| unsafe { WriteFile(self.handle, message.as_ptr(), len, ptr::null_mut(), ov) })? {
+        match self.io(stop, timeout, |ov| unsafe { WriteFile(self.handle, message.as_ptr(), len, ptr::null_mut(), ov) })? {
             Io::Done(n) if n == message.len() => Ok(()),
             _ => Err(io::Error::from(io::ErrorKind::WriteZero)),
         }
@@ -523,6 +527,8 @@ pub trait UpdateControl: Send + Sync {
     fn set_auto(&self, on: bool);
     fn check_now(&self);
     fn update_now(&self);
+    fn cancel_download(&self);
+    fn install_update(&self);
 }
 
 /// What the status pipe needs from the engine.
@@ -559,10 +565,19 @@ impl<H: StatusHost> StatusPipeServer<H> {
 
     pub fn broadcast_update(&self) { self.broadcast_message(&self.update_message()); }
 
+    // Status writes share the client list lock to preserve snapshot ordering.
+    // Disconnect a stalled reader instead of blocking every future handshake.
+    fn send_status(pipe: &ServerPipe, message: &[u8]) {
+        if let Err(e) = pipe.write_within(message, None, Some(Duration::from_secs(2))) {
+            log::warn!("status pipe write failed: {e}");
+            pipe.cancel();
+        }
+    }
+
     /// Sends one encoded message to every app connected.
     pub fn broadcast_message(&self, m: &[u8]) {
         for c in lock(&self.clients).iter() {
-            try_send(c, m);
+            Self::send_status(c, m);
         }
     }
 
@@ -571,7 +586,8 @@ impl<H: StatusHost> StatusPipeServer<H> {
             Some(u) => u.info(),
             None => UpdateInfo {
                 status: UpdateStatus::Idle,
-                auto: updater::auto(),
+                progress: None,
+                auto: false,
                 checked: false,
                 installed: updater::current().to_string(),
                 available: String::new(),
@@ -587,8 +603,8 @@ impl<H: StatusHost> StatusPipeServer<H> {
             let mut clients = lock(&self.clients);
             clients.push(Arc::clone(pipe));
             let (state, detail) = self.host.state();
-            try_send(pipe, &StatusMessage::State { state, detail }.encode());
-            try_send(pipe, &self.update_message());
+            Self::send_status(pipe, &StatusMessage::State { state, detail }.encode());
+            Self::send_status(pipe, &self.update_message());
         }
         let result = (|| {
             let mut buffer = [0u8; STATUS_BUFFER];
@@ -609,7 +625,13 @@ impl<H: StatusHost> StatusPipeServer<H> {
                             u.check_now();
                         }
                     }
-                    Ok(StatusRequest::UpdateNow) => {
+                    Ok(StatusRequest::CancelDownload) => {
+                        if let Some(u) = self.host.updater() { u.cancel_download(); }
+                    }
+                    Ok(StatusRequest::InstallUpdate) => {
+                        if let Some(u) = self.host.updater() { u.install_update(); }
+                    }
+                    Ok(StatusRequest::UpdateNow | StatusRequest::DownloadUpdate) => {
                         if let Some(u) = self.host.updater() {
                             u.update_now();
                         }
@@ -1026,6 +1048,7 @@ mod tests {
     fn ready_info() -> UpdateInfo {
         UpdateInfo {
             status: UpdateStatus::Ready,
+            progress: Some(100),
             auto: true,
             checked: true,
             installed: "0.5.0".into(),
@@ -1043,6 +1066,8 @@ mod tests {
         fn check_now(&self) { lock(&self.calls).push("check".into()); }
 
         fn update_now(&self) { lock(&self.calls).push("now".into()); }
+        fn cancel_download(&self) { lock(&self.calls).push("cancel".into()); }
+        fn install_update(&self) { lock(&self.calls).push("install".into()); }
     }
 
     #[derive(Default)]
@@ -1061,6 +1086,28 @@ mod tests {
         fn app_started(&self) { lock(&self.calls).push("app started".into()); }
 
         fn set_hd_voice(&self, address: u64, on: bool) { lock(&self.calls).push(format!("hd {address:X} {on}")); }
+    }
+
+    #[test]
+    fn stalled_status_reader_is_disconnected() {
+        let name = unique("stalled");
+        let stop = StopToken::new();
+        let server = StatusPipeServer::new(Arc::new(FakeStatus::default()));
+        let t = server.run_on(&name, TEST_SDDL, &stop).unwrap();
+        let _reader = Client::open(&name);
+        eventually("client connected", || !lock(&server.clients).is_empty());
+        let writer = server.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            writer.broadcast_message(&vec![0; OUT_BUFFER as usize * 2]);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(6)).expect("stalled status write");
+        eventually("stalled client removed", || lock(&server.clients).is_empty());
+        let next = Client::open(&name);
+        assert!(matches!(StatusMessage::decode(&next.recv_ok()), Ok(StatusMessage::State { .. })));
+        stop.cancel();
+        t.join().unwrap();
     }
 
     #[test]
@@ -1083,7 +1130,9 @@ mod tests {
             StatusRequest::Retry,
             StatusRequest::SetAutoUpdate(false),
             StatusRequest::CheckUpdate,
-            StatusRequest::UpdateNow,
+            StatusRequest::DownloadUpdate,
+            StatusRequest::CancelDownload,
+            StatusRequest::InstallUpdate,
             StatusRequest::AppStarted,
             StatusRequest::SetHdVoice { address: 0x40DA_5C66_8CB3, on: true },
         ] {
@@ -1092,9 +1141,9 @@ mod tests {
         // Too short and unknown requests are ignored.
         a.send(&[wair_ipc::status::SET_AUTO_UPDATE]);
         a.send(&[0x99]);
-        eventually("requests", || lock(&host.calls).len() == 3 && lock(&updater.calls).len() == 3);
+        eventually("requests", || lock(&host.calls).len() == 3 && lock(&updater.calls).len() == 5);
         assert_eq!(*lock(&host.calls), ["retry", "app started", "hd 40DA5C668CB3 true"]);
-        assert_eq!(*lock(&updater.calls), ["auto false", "check", "now"]);
+        assert_eq!(*lock(&updater.calls), ["auto false", "check", "now", "cancel", "install"]);
 
         server.broadcast(ServiceState::Native, "");
         server.broadcast_update();
@@ -1124,7 +1173,7 @@ mod tests {
         let m = c.recv_ok();
         // [0x22, 0, auto, "installed\0\0\0"]
         assert_eq!(&m[..2], &[wair_ipc::status::UPDATE_INFO, 0]);
-        assert!(m[2] <= 1);
+        assert_eq!(m[2], 0);
         assert_eq!(&m[3..], format!("{}\0\0\0", updater::current()).as_bytes());
         drop(c);
         stop.cancel();

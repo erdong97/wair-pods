@@ -832,6 +832,20 @@ fn a_stage_swaps_in_at_a_frame_boundary() {
 }
 
 #[test]
+fn stale_detach_keeps_the_current_microphone_stage_and_buffered_audio() {
+    let h = harness_with(|_| {}, config("half", None));
+    let s = FakeSession::new(STEREO);
+    h.attach(&s, &settings());
+    h.host.wait_stage("half", StageLoad::Ready);
+    h.capture(CaptureState::Capturing);
+    h.audio(&[(0, &[10])]);
+    assert!(h.out.pcm().is_empty(), "the stage holds the first partial frame");
+    h.p.detached(PAIR + 1);
+    h.audio(&[(180, &[10])]);
+    assert_eq!(h.out.pcm(), [(vec![pcm16(10, 0.5 * MAKE_UP_GAIN); FRAME], 0)]);
+}
+
+#[test]
 fn a_stage_that_fails_to_load_keeps_the_previous_one() {
     let h = harness_with(|_| {}, config("half", None));
     let s = FakeSession::new(STEREO);

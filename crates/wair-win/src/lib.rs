@@ -25,12 +25,15 @@
 pub mod aap;
 pub mod aes;
 pub mod audio;
+pub mod audio_sink;
 pub mod ble;
 pub mod bluetooth;
 pub mod console;
+pub mod instance;
 mod com;
 pub mod default_output;
 pub mod dpapi;
+pub mod heart_window;
 pub mod keyboard;
 pub mod language;
 pub mod link;
@@ -42,7 +45,9 @@ pub mod runtime;
 pub mod service_status;
 pub mod sound;
 pub mod startup;
+pub mod heart_files;
 pub mod taskbar_widget;
+pub mod uninstall;
 pub mod theme;
 
 /// A wide, NUL-terminated copy of `s`.

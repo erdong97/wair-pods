@@ -34,7 +34,7 @@ use crate::log_file::{self, LogFile};
 /// The Windows service's name (`ServiceSetup.Name`).
 pub const NAME: &str = wair_ipc::SERVICE_NAME;
 const DISPLAY_NAME: &str = "wair-pods Bluetooth Service";
-const DESCRIPTION: &str = "Runs the Bluetooth adapter for wair-pods: the AirPods control channel and the wair-pods microphone.";
+const DESCRIPTION: &str = "Runs the Bluetooth adapter for wair-pods, including the AirPods control channel and microphone.";
 /// The service's state under HKLM (`RadioDriver.StateKey`).
 pub const STATE_KEY: &str = r"SOFTWARE\WPods\Service";
 pub const USAGE: &str = "usage: wair-service.exe [--install | --stop | --uninstall | --restore-native | --replug | --guard | --status]";
@@ -271,11 +271,31 @@ fn run_sc(args: &[String]) -> i32 {
     code
 }
 
+/// SCM can start the service between the status query and StartServiceW.
+fn ensure_running(state: u32, start: impl FnOnce() -> Result<(), ScmError>, wait: impl FnOnce() -> Result<(), ScmError>) -> Result<(), ScmError> {
+    if state == SERVICE_RUNNING { return Ok(()); }
+    if state != SERVICE_START_PENDING {
+        match start() {
+            Err(ScmError::Scm(e)) if e.raw_os_error() == Some(1056) => {}
+            result => result?,
+        }
+    }
+    wait()
+}
+
 /// `--install`: creates or updates the service, then starts it unless `start` is false.
 fn install(start: bool) -> i32 {
     let bin = quoted_exe();
-    let exists = service_exists();
-    let r = run_sc(&install_args(exists, &bin));
+    let hooks = hooks();
+    // Persist the reboot gate even if service registration or recovery setup fails.
+    if !start { hooks.set_waits_for_restart(true); }
+    let mut r = run_sc(&install_args(service_exists(), &bin));
+    // During upgrades an old registration may still be pending deletion.
+    for _ in 0..8 {
+        if !matches!(r, 1060 | 1072 | 1073) { break; }
+        thread::sleep(Duration::from_millis(500));
+        r = run_sc(&install_args(service_exists(), &bin));
+    }
     if r != 0 {
         return r;
     }
@@ -283,20 +303,19 @@ fn install(start: bool) -> i32 {
     if run_sc(&failure_args(&bin)) != 0 || run_sc(&failure_flag_args()) != 0 {
         return 1;
     }
-    let hooks = hooks();
     hooks.set_guard_tripped(false);
     hooks.set_uninstalling(false);
-    hooks.set_waits_for_restart(!start);
+    if start { hooks.set_waits_for_restart(false); }
     // Off before the restart after Setup: the task may also run while Windows starts, next to the first attach.
     hooks.set_usbip_shutdown_task(false);
     if !start {
         return 0;
     }
     let started = (|| -> Result<(), ScmError> {
-        if query_state()? != SERVICE_RUNNING {
-            start_service()?;
-            wait_for_state(SERVICE_RUNNING, START_TIMEOUT)?;
+        if query_state()? == SERVICE_STOP_PENDING {
+            wait_for_state(SERVICE_STOPPED, STOP_TIMEOUT)?;
         }
+        ensure_running(query_state()?, start_service, || wait_for_state(SERVICE_RUNNING, START_TIMEOUT))?;
         Ok(())
     })();
     match started {
@@ -659,6 +678,16 @@ mod tests {
     }
 
     #[test]
+    fn install_waits_for_pending_start_and_checks_racing_start() {
+        assert!(ensure_running(SERVICE_RUNNING, || unreachable!(), || unreachable!()).is_ok());
+        assert!(ensure_running(SERVICE_START_PENDING, || unreachable!(), || Ok(())).is_ok());
+        let already_started = || Err(ScmError::Scm(io::Error::from_raw_os_error(1056)));
+        assert!(ensure_running(SERVICE_STOPPED, already_started, || Ok(())).is_ok());
+        assert!(ensure_running(SERVICE_STOPPED, already_started, || Err(ScmError::Timeout)).is_err());
+        assert!(ensure_running(SERVICE_STOPPED, || Err(ScmError::Scm(io::Error::from_raw_os_error(5))), || unreachable!()).is_err());
+    }
+
+    #[test]
     fn sc_arguments_match_service_setup() {
         let bin = r#""C:\Program Files\wair-pods\wair-service.exe""#;
         assert_eq!(
@@ -680,7 +709,7 @@ mod tests {
         assert_eq!(install_args(true, bin)[1..], install_args(false, bin)[1..]);
         assert_eq!(
             description_args(),
-            ["description", "WPodsService", "Runs the Bluetooth adapter for wair-pods: the AirPods control channel and the wair-pods microphone."]
+            ["description", "WPodsService", "Runs the Bluetooth adapter for wair-pods, including the AirPods control channel and microphone."]
         );
         assert_eq!(
             failure_args(bin),

@@ -376,6 +376,9 @@ fn heart_rate_without_a_reading_gives_up() {
     assert_eq!(rig.session.set_heart_rate(false), Ok(true));
     assert_eq!(rig.session.state().heart_rate, HeartRateStatus::Off);
     let w = rig.pair.written();
+    for service in [aap::HEART_RATE_SERVICE, aap::HEART_RATE_LEGACY_SERVICE] {
+        assert!(w.iter().any(|p| p.get(13).is_some_and(|&seq| *p == aap::heart_rate_stream(seq, service, 1_000_000))));
+    }
     let stops: Vec<_> = w.iter().rev().take(2).collect();
     assert!(stops.iter().all(|p| p.len() == 29 && p[25..] == [0, 0, 0, 0]));
     assert_eq!((stops[1][19], stops[0][19]), (aap::HEART_RATE_SERVICE, aap::HEART_RATE_LEGACY_SERVICE));

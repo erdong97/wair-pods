@@ -6,7 +6,7 @@
 //! 2 starts an episode and sets start x `duck_percent` / 100 (the pair's "Lower media to" host
 //! setting); levels 3..7 step back up toward the start volume ([`RECOVERY`]); 8/9 restore the
 //! start volume. The AirPods often stop at an intermediate level and rarely send 8/9, so no new
-//! level for 2 s after a 3..7 step also restores; 1/2 cancel that wait. `duck_percent` is read on
+//! level for 2 s after a 3..7 step also restores; 1/2 renew a longer safety timeout in case all recovery reports are lost. `duck_percent` is read on
 //! every change, so moving its slider during an episode re-sets the current level at once. Every
 //! change after the first, and the restore, happen only while the volume is still the one set
 //! here; a volume the user changed ends the episode and is kept. No episode starts while an app
@@ -27,8 +27,20 @@ const LOWEST_LEVEL: u8 = 2;
 const LAST_STEP_LEVEL: u8 = 7;
 /// No level for this long after a 3..7 step restores.
 pub const QUIET_MS: u64 = 2000;
+const STALE_SPEECH_MS: u64 = 15_000;
 /// The endpoint stores volume in dB steps, so a scalar read back can differ slightly from the one set.
 const SAME_VOLUME_TOLERANCE: f32 = 0.005;
+
+/// Endpoint reads and writes can briefly fail when Bluetooth changes audio modes.
+/// Retry only I/O errors, on the ducker worker, keeping the original endpoint open.
+/// A changed volume is a successful check and must never trigger another write.
+fn retry_endpoint(mut operation: impl FnMut() -> Option<bool>) -> Option<bool> {
+    for delay in [0, 20, 60] {
+        if delay != 0 { thread::sleep(std::time::Duration::from_millis(delay)); }
+        if let Some(result) = operation() { return Some(result); }
+    }
+    None
+}
 
 /// Share of the way from the ducked volume back to the start volume, indexed by level 0..7 (0
 /// unused). Levels 1-2 are the lowest; Apple's captures only say intermediate values are
@@ -55,7 +67,7 @@ enum Request {
     /// A level 1..7.
     Level(u8),
     Restore,
-    /// No level for [`QUIET_MS`] after a 3..7 step.
+    /// The current level timed out.
     Quiet,
 }
 
@@ -78,6 +90,8 @@ pub struct DuckerMachine {
     /// The attached pair's `duck_percent` host setting, as last fed.
     duck_percent: i32,
     pending: Request,
+    // A session boundary cannot be coalesced away by the new pair's first report.
+    release_endpoint: bool,
     /// `duck_percent` changed during an episode.
     reapply: bool,
     /// An app captures from the virtual mic.
@@ -101,6 +115,7 @@ impl DuckerMachine {
             address: None,
             duck_percent: wair_core::settings::DEFAULT_DUCK_PERCENT,
             pending: Request::None,
+            release_endpoint: false,
             reapply: false,
             capturing,
             percent: 0,
@@ -116,6 +131,10 @@ impl DuckerMachine {
     pub fn active(&self) -> bool { self.active }
 
     pub fn attached(&mut self, address: u64, settings: &HostSettings) {
+        if self.address.is_some_and(|old| old != address) {
+            self.release_endpoint = true;
+            self.pending = Request::None;
+        }
         self.address = Some(address);
         self.duck_percent = settings.duck_percent;
     }
@@ -123,13 +142,18 @@ impl DuckerMachine {
     pub fn detached(&mut self, address: u64) {
         if self.address == Some(address) {
             self.address = None;
+            self.release_endpoint = true;
+            self.pending = Request::None;
         }
-        self.post(Request::Restore);
     }
 
     /// The attached session changed.
     pub fn changed(&mut self, change: Change, report: ConversationReport) {
         if self.address.is_none() {
+            return;
+        }
+        if report.awareness == Some(false) {
+            self.post(Request::Restore);
             return;
         }
         if change.contains(Change::CONVERSATION_LEVEL) {
@@ -139,10 +163,6 @@ impl DuckerMachine {
                 Some(8 | 9) => Request::Restore,
                 _ => Request::None,
             });
-        }
-        if change.contains(Change::SETTINGS) && self.active && report.awareness == Some(false) {
-            log::info!("ducker: conversation awareness turned off");
-            self.post(Request::Restore);
         }
     }
 
@@ -193,6 +213,10 @@ impl DuckerMachine {
 
     /// Acts on the pending request and a pending reapply.
     pub fn run(&mut self, volume: &mut dyn EndpointVolume, now_ms: u64) {
+        if std::mem::take(&mut self.release_endpoint) {
+            self.restore(volume);
+            self.reapply = false;
+        }
         let request = std::mem::replace(&mut self.pending, Request::None);
         let reapply = std::mem::take(&mut self.reapply);
         match request {
@@ -200,9 +224,8 @@ impl DuckerMachine {
             // Reads the current percent, so it covers a reapply.
             Request::Level(level) => self.apply(level, volume, now_ms),
             Request::None | Request::Quiet => {
-                // A 1/2 applied after the timer fired cancels the quiet restore.
-                if request == Request::Quiet && self.active && self.level > LOWEST_LEVEL {
-                    log::info!("ducker: no level for {QUIET_MS} ms after level {}", self.level);
+                if request == Request::Quiet && self.active {
+                    log::info!("ducker: timeout after level {}", self.level);
                     self.restore(volume);
                 }
                 if reapply {
@@ -216,17 +239,20 @@ impl DuckerMachine {
         if !self.active {
             return;
         }
-        if self.is_still_ours(volume) {
-            self.set_volume(volume, self.start);
-            log::info!("ducker: restore to {:.2}", self.start);
-        } else {
-            log::info!("ducker: restore skipped: volume changed by the user while ducked");
+        // Recheck ownership on every attempt, including after a failed write.
+        match retry_endpoint(|| {
+            if !self.level_matches(volume)? { return Some(false); }
+            volume.set(self.start).then_some(true)
+        }) {
+            Some(true) => log::info!("ducker: restored to {:.2}", self.start),
+            Some(false) => log::info!("ducker: restore skipped: endpoint volume changed"),
+            None => log::warn!("ducker: unable to restore volume after retries"),
         }
         self.end_episode(volume);
     }
 
     /// Level 1/2 starts an episode (saves the start volume, keeps the endpoint until the restore);
-    /// 3..7 only step a running episode and arm the quiet wait, 1/2 disarm it. Nothing starts
+    /// 3..7 only step a running episode and arm the quiet wait, 1/2 arm the longer speech timeout. Nothing starts
     /// while an app captures from the mic.
     fn apply(&mut self, level: u8, volume: &mut dyn EndpointVolume, now_ms: u64) {
         // Detached: a restore is pending.
@@ -255,12 +281,12 @@ impl DuckerMachine {
             self.active = true;
             log::info!("ducker: episode start: volume {start:.2}");
         } else if !self.is_still_ours(volume) {
-            log::info!("ducker: level {level}: volume changed by the user while ducked, kept; episode ended");
+            log::info!("ducker: level {level}: volume changed or unavailable, episode ended");
             self.end_episode(volume);
             return;
         }
         self.level = level;
-        self.quiet_end = (level > LOWEST_LEVEL).then_some(now_ms + QUIET_MS);
+        self.quiet_end = Some(now_ms + if level > LOWEST_LEVEL { QUIET_MS } else { STALE_SPEECH_MS });
         self.set_level_volume(volume, &format!("level {level}"));
     }
 
@@ -271,7 +297,7 @@ impl DuckerMachine {
             return;
         }
         if !self.is_still_ours(volume) {
-            log::info!("ducker: lower to changed: volume changed by the user while ducked, kept; episode ended");
+            log::info!("ducker: lower to changed: volume changed or unavailable, episode ended");
             self.end_episode(volume);
             return;
         }
@@ -288,8 +314,13 @@ impl DuckerMachine {
         log::info!("ducker: {reason}: lower to {percent} % = {ducked:.2}, volume {level:.2} (start {:.2})", self.start);
     }
 
+    fn level_matches(&self, volume: &mut dyn EndpointVolume) -> Option<bool> {
+        let Some(set) = self.set else { return Some(false) };
+        Some((volume.get()? - set).abs() <= SAME_VOLUME_TOLERANCE)
+    }
+
     fn is_still_ours(&self, volume: &mut dyn EndpointVolume) -> bool {
-        self.set.is_some_and(|set| volume.get().is_some_and(|current| (current - set).abs() <= SAME_VOLUME_TOLERANCE))
+        retry_endpoint(|| self.level_matches(volume)) == Some(true)
     }
 
     fn end_episode(&mut self, volume: &mut dyn EndpointVolume) {
@@ -460,6 +491,9 @@ mod tests {
         level: f32,
         open: bool,
         unavailable: bool,
+        fail_read: bool,
+        fail_write: bool,
+        manual_on_failure: Option<f32>,
         opens: u32,
         sets: Vec<f32>,
     }
@@ -474,9 +508,15 @@ mod tests {
             self.open = !self.unavailable;
             self.open
         }
-        fn get(&mut self) -> Option<f32> { self.open.then_some(self.level) }
+        fn get(&mut self) -> Option<f32> {
+            (self.open && !std::mem::take(&mut self.fail_read)).then_some(self.level)
+        }
         fn set(&mut self, level: f32) -> bool {
             assert!(self.open);
+            if std::mem::take(&mut self.fail_write) {
+                if let Some(user) = self.manual_on_failure.take() { self.level = user; }
+                return false;
+            }
             self.level = level;
             self.sets.push(level);
             true
@@ -508,7 +548,7 @@ mod tests {
         level(&mut m, &mut v, 1, 0);
         assert!(m.active());
         assert!(close(v.level, 0.2));
-        assert_eq!(m.deadline(), None);
+        assert_eq!(m.deadline(), Some(STALE_SPEECH_MS));
         level(&mut m, &mut v, 8, 100);
         assert!(!m.active());
         assert!(close(v.level, 0.5));
@@ -545,6 +585,33 @@ mod tests {
     }
 
     #[test]
+    fn lost_end_report_restores_unless_user_adjusted_volume() {
+        for manual in [false, true] {
+            let mut m = attached(40);
+            let mut v = FakeVolume::at(0.8);
+            level(&mut m, &mut v, 1, 0);
+            level(&mut m, &mut v, 2, 1000);
+            m.tick(STALE_SPEECH_MS);
+            m.run(&mut v, STALE_SPEECH_MS);
+            assert!(m.active());
+            if manual { v.level = 0.5; }
+            m.tick(1000 + STALE_SPEECH_MS);
+            m.run(&mut v, 1000 + STALE_SPEECH_MS);
+            assert!(!m.active());
+            assert!(close(v.level, if manual { 0.5 } else { 0.8 }));
+        }
+    }
+
+    #[test]
+    fn disabled_awareness_ignores_stale_speech() {
+        let mut m = attached(40);
+        let mut v = FakeVolume::at(0.8);
+        m.changed(Change::CONVERSATION_LEVEL, ConversationReport { level: Some(1), awareness: Some(false) });
+        m.run(&mut v, 0);
+        assert!(v.sets.is_empty());
+    }
+
+    #[test]
     fn two_quiet_seconds_after_a_step_restore() {
         let mut m = attached(50);
         let mut v = FakeVolume::at(0.6);
@@ -567,7 +634,7 @@ mod tests {
         level(&mut m, &mut v, 1, 0);
         level(&mut m, &mut v, 5, 100);
         level(&mut m, &mut v, 2, 500);
-        assert_eq!(m.deadline(), None);
+        assert_eq!(m.deadline(), Some(500 + STALE_SPEECH_MS));
         m.tick(10_000);
         m.run(&mut v, 10_000);
         assert!(m.active());
@@ -603,6 +670,45 @@ mod tests {
         level(&mut m, &mut v, 8, 30);
         assert!(!m.active());
         assert_eq!(v.level, 0.1);
+    }
+
+    #[test]
+    fn transient_endpoint_failures_do_not_compound_ducking() {
+        for fail_read in [true, false] {
+            let mut m = attached(40);
+            let mut v = FakeVolume::at(0.8);
+            level(&mut m, &mut v, 1, 0);
+            v.fail_read = fail_read;
+            v.fail_write = !fail_read;
+            level(&mut m, &mut v, 8, 50);
+            assert!(!m.active());
+            assert!(close(v.level, 0.8), "after restore (read error: {fail_read})");
+            level(&mut m, &mut v, 1, 100);
+            assert!(close(v.level, 0.32));
+        }
+    }
+
+    #[test]
+    fn a_transient_read_error_during_recovery_does_not_forget_the_start_volume() {
+        let mut m = attached(40);
+        let mut v = FakeVolume::at(0.8);
+        level(&mut m, &mut v, 1, 0);
+        v.fail_read = true;
+        level(&mut m, &mut v, 4, 100);
+        level(&mut m, &mut v, 8, 200);
+        assert!(close(v.level, 0.8));
+    }
+
+    #[test]
+    fn a_manual_change_between_restore_attempts_wins() {
+        let mut m = attached(40);
+        let mut v = FakeVolume::at(0.8);
+        level(&mut m, &mut v, 1, 0);
+        v.fail_write = true;
+        v.manual_on_failure = Some(0.1);
+        level(&mut m, &mut v, 9, 100);
+        assert!(close(v.level, 0.1));
+        assert!(!m.active());
     }
 
     #[test]
@@ -661,6 +767,30 @@ mod tests {
         m.attached(A, &host(40));
         level(&mut m, &mut v, 1, 0);
         assert_eq!(v.opens, 2);
+    }
+
+    #[test]
+    fn switching_pairs_in_one_batch_reopens_the_volume_endpoint() {
+        let mut m = attached(40);
+        let mut v = FakeVolume::at(0.8);
+        level(&mut m, &mut v, 1, 0);
+        m.detached(A);
+        m.attached(A + 1, &host(60));
+        level(&mut m, &mut v, 1, 100);
+        assert_eq!(v.opens, 2);
+        assert!(close(v.sets[1], 0.8));
+        assert!(close(v.level, 0.48));
+    }
+
+    #[test]
+    fn stale_detach_does_not_restore_the_current_pair() {
+        let mut m = attached(40);
+        let mut v = FakeVolume::at(0.8);
+        level(&mut m, &mut v, 1, 0);
+        m.detached(A + 1);
+        m.run(&mut v, 100);
+        assert!(m.active());
+        assert!(close(v.level, 0.32));
     }
 
     #[test]

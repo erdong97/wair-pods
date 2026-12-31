@@ -1061,10 +1061,11 @@ impl State {
                 let address = read_address(&e[5..]);
                 let id = core.serial();
                 let mut link = Link::new(id, handle, address, false);
-                // Connection Complete's Encryption_Enabled byte: a link that comes up already
-                // encrypted (Secure Connections reconnect) may never raise Encryption Change,
-                // and an AAP open waiting for that event would time out on every retry.
-                link.encrypted = e[12] != 0;
+                // Connection Complete's Encryption_Enabled byte (only 0x01 means encrypted):
+                // a link that comes up already encrypted (Secure Connections reconnect) may
+                // never raise Encryption Change, and an AAP open waiting for that event would
+                // time out on every retry.
+                link.encrypted = e[12] == 0x01;
                 log::info!(target: "hci", "ACL link 0x{handle:03X} to {address:012X}, encrypted {}", link.encrypted);
                 core.prepare_decline(&mut link);
                 if link.encrypted && link.decline.as_ref().is_some_and(|d| d.step == DeclineStep::Waiting) {
@@ -2714,6 +2715,58 @@ mod tests {
     use wair_ipc::aap::FromService;
 
     const MIC_START: [u8; 12] = [0x04, 0x00, 0x04, 0x00, 0x58, 0x00, 0x00, 0x00, 0x09, 0x00, 0x03, 0x01];
+
+    fn connection_complete(encryption: u8) -> [u8; 11] {
+        let [lo, hi] = HANDLE.to_le_bytes();
+        let [a, b, c, d, e, f] = ADDR;
+        [0, lo, hi, a, b, c, d, e, f, 1, encryption]
+    }
+
+    #[test]
+    fn connection_complete_already_encrypted_allows_aap_without_a_change_event() {
+        let rig = Rig::new();
+        let params = connection_complete(1);
+        rig.feed_event(0x03, &params);
+        assert_eq!(rig.windows_events(), [event(0x03, &params)]);
+        rig.open_aap();
+        rig.encrypt();
+        let [lo, hi] = HANDLE.to_le_bytes();
+        rig.feed_event(0x59, &[0, lo, hi, 2, 16]);
+        assert!(rig.sent().is_empty(), "no duplicate connect after another encryption event");
+        assert_eq!(rig.proxy.begin_open(ADDRESS).err(), Some(error::BUSY));
+    }
+
+    #[test]
+    fn connection_complete_already_encrypted_starts_configured_hands_free_once() {
+        let rig = Rig::new();
+        rig.airpods_with_hands_free_off();
+        rig.feed_event(0x03, &connection_complete(1));
+        assert_eq!(rig.sent_signals(), [(0x02, 0xC0, vec![0x03, 0x00, 0x40, 0x7F])]);
+        rig.encrypt();
+        assert!(rig.sent().is_empty());
+        rig.open_aap();
+    }
+
+    #[test]
+    fn connection_complete_requires_a_successful_acl_and_explicit_encryption() {
+        let rig = Rig::new();
+        let mut params = connection_complete(1);
+        rig.feed_event(0x03, &params[..10]);
+        params[9] = 0; // SCO
+        rig.feed_event(0x03, &params);
+        params[9] = 1;
+        params[0] = 4; // failed
+        rig.feed_event(0x03, &params);
+        assert_eq!(rig.proxy.begin_open(ADDRESS).err(), Some(error::NOT_CONNECTED));
+        for value in [0, 2, 0xFF] {
+            rig.feed_event(0x03, &connection_complete(value));
+            rig.proxy.begin_open(ADDRESS).unwrap();
+            assert!(rig.sent().is_empty());
+            rig.encrypt();
+            assert_eq!(rig.sent_signals().len(), 1);
+            rig.disconnect(HANDLE);
+        }
+    }
 
     #[test]
     fn aap_channel_opens_with_l2cap_connect_and_configure() {

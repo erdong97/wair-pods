@@ -117,7 +117,18 @@ impl Platform for SystemPlatform {
 
     fn read_string(&self, sub: &str, name: &str) -> Option<String> { open_state(sub)?.string(name) }
 
-    fn write_dword(&self, sub: &str, name: &str, value: u32) -> io::Result<()> { Key::create(&state_key(sub))?.set_dword(name, value) }
+    fn write_dword(&self, sub: &str, name: &str, value: u32) -> io::Result<()> {
+        let key = Key::create(&state_key(sub))?;
+        if sub.is_empty() && name == WAITS_FOR_RESTART && value == 1 {
+            // A failed service startup must not request another restart on every boot.
+            // Keep the old flag for older clients and fall back to it if creation fails.
+            key.set_dword("RestartScoped", 0)?;
+            if Key::create_volatile(&state_key("RestartThisBoot")).is_ok() {
+                key.set_dword("RestartScoped", 1)?;
+            }
+        }
+        key.set_dword(name, value)
+    }
 
     fn write_qword(&self, sub: &str, name: &str, value: u64) -> io::Result<()> { Key::create(&state_key(sub))?.set_qword(name, value) }
 
@@ -678,7 +689,7 @@ struct Inner {
     link: Mutex<Option<Arc<RadioLink>>>,
     removed_watch: Mutex<Option<DeviceWatch>>,
     adapter_resets: Mutex<VecDeque<Instant>>,
-    /// `None` while an update is being installed at start.
+    /// Available after initialization.
     updater: Mutex<Option<Arc<Updater>>>,
 }
 
@@ -734,16 +745,7 @@ impl ServiceEngine for Engine {
         {
             log::warn!(target: "pipe", "status pipe not served: {e}");
         }
-        // A downloaded update installs before any takeover; if Setup fails, the service starts as usual.
-        let starter = i.clone();
-        if updater::install_staged_at_start(move || {
-            if !starter.stopping() {
-                starter.start_running();
-            }
-        }) {
-            i.set_state(ServiceState::Updating, "installing an update");
-            return;
-        }
+        updater::discard_pending_install();
         i.start_running();
     }
 
@@ -1261,20 +1263,21 @@ impl Inner {
 
     /// WinUSB's device interface appears a moment after the bind.
     fn open_radio(&self, id: &str) -> io::Result<WinUsbDevice> {
-        let path = radio_driver::device_path(id);
         let serial = radio_serial(id);
+        let function = radio_driver::is_function(id);
         let mut i = 0;
         loop {
-            match WinUsbDevice::open(&path, radio_driver::is_function(id), &serial) {
-                Ok(d) => return Ok(d),
-                Err(e) if i < 30 && !self.stopping() => {
-                    if i == 0 {
-                        log::info!(target: "radio", "waiting for WinUSB ({})", e.raw_os_error().unwrap_or(0));
-                    }
-                    thread::sleep(Duration::from_millis(500));
-                }
-                Err(e) => return Err(e),
+            if self.stopping() { return Err(io::ErrorKind::Interrupted.into()); }
+            let paths = radio_driver::device_paths(id);
+            let error = match radio_driver::try_paths(&paths, || self.stopping(), |path| WinUsbDevice::open(path, function, &serial)) {
+                Ok(device) => return Ok(device),
+                Err(e) => e,
+            };
+            if i == 0 || i == 30 {
+                log::info!(target: "radio", "WinUSB open attempt {}/31, {} candidate path(s): {error}", i + 1, paths.len());
             }
+            if i == 30 || self.stopping() { return Err(error); }
+            drop(self.wait_signals(Some(Duration::from_millis(500)), |s| s.stop));
             i += 1;
         }
     }
@@ -1424,16 +1427,8 @@ impl StatusHost for Inner {
         self.signal(|s| s.retry = true);
     }
 
-    fn app_started(&self) {
-        if self.mic_capturing() || self.hci.call_audio_active() {
-            log::info!(target: "update", "app started during a recording or call: a downloaded update waits for the next start");
-            return;
-        }
-        let updater = lock(&self.updater).clone();
-        if let Some(u) = updater {
-            u.app_started();
-        }
-    }
+    // AppStarted is a legacy notification, never permission to install.
+    fn app_started(&self) {}
 
     fn set_hd_voice(&self, address: u64, on: bool) { Inner::set_hd_voice(self, address, on) }
 }

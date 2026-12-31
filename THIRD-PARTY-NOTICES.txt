@@ -12575,3 +12575,9 @@ Lucide icons (path data)
   WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
   ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
   OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+super-airpods (Liu223344/super-airpods) — GPL-3.0
+Features merged from super-airpods 0.6.0 (itself based on Yurcek/wair-pods):
+phone audio via Bluetooth/AirPlay, battery history, service diagnostics,
+sound recovery and related fixes. AirPlay support downloads uxplay-windows
+(leapbtw/uxplay-windows) on demand with a pinned SHA-256 check.

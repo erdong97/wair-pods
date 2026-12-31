@@ -4,6 +4,10 @@
 //! keys, and when its encrypted levels confirm the clear ones. An offer appears when that pair's lid
 //! opens (first advert with the lid open after closed or unseen) with at least one bud in the case,
 //! while its link to Windows is down; closing the lid removes it unless it is connecting.
+//! Both flags come from a bud in the case: a bud outside it keeps advertising the lid byte from
+//! the last time it was inside, and can report itself in the case for a single advert, so the lid
+//! is read only while a bud is in the case, and a bud counts as in the case once a second advert
+//! says so (at once after an absence).
 //! [`Nearby::dismiss`] removes it, and only the next opening shows it again. Single-battery models
 //! (AirPods Max) have no lid or case signal: their offer appears when the pair starts advertising
 //! after being gone, and a dismissal lasts until it is gone again. 45 s without adverts = gone
@@ -101,6 +105,8 @@ pub trait NearbyHost: Send + Sync + 'static {
     fn cipher(&self, key: &[u8; 16]) -> Option<Box<dyn BlockCipher + Send>>;
     /// Asks Windows to connect the pair's audio: the only place that pages the AirPods.
     fn connect_audio(&self, address: u64) -> io::Result<()>;
+    /// Refreshes a possibly missed link-up notification; changes arrive via link_changed.
+    fn recheck_link(&self, _address: u64) {}
     /// Switches the session to the pair (`ConnectionManager::connect`); blocks.
     fn attach(&self, address: u64) -> bool;
     /// The address of the attached session.
@@ -142,6 +148,9 @@ struct Pair {
     lid_open: bool,
     /// Last advert's bud-in-case flag.
     bud_in_case: bool,
+    /// The last advert reported a bud in the case while none was believed there: the next advert
+    /// decides whether it was one.
+    in_case_once: bool,
     /// Last advert: lid closed with both buds in the case (the case sends a short burst, then goes silent).
     in_closed_case: bool,
     /// The first "lid closed" advert while the lid still counts as open.
@@ -354,25 +363,27 @@ impl Nearby {
         s.raise(raise);
     }
 
-    /// A session was attached (`ManagerEvent::Attached`). An offer still showing Connecting or
+    /// A session was attached (`ManagerEvent::Attached`). An offer still showing Offer or
     /// Failed for this pair (the attach landed after the connect budget ran out, on a manager
-    /// retry) switches to Connected at once instead of leaving the failure popup up.
+    /// retry) switches to Connected at once instead of leaving the failure popup up. The link
+    /// must be up: a refresh of an already-up Windows link cannot resolve a failure, and an
+    /// attach whose link has already dropped must not mask it either. A Connecting offer is
+    /// left to `connect`, which completes it.
     pub fn attached(&self, address: u64) {
-        let changed = {
-            let mut st = lock(&self.shared.state);
-            st.attaches += 1;
-            match st.pairs.get_mut(&address).and_then(|p| p.offer.as_mut()) {
-                Some(offer) if matches!(offer.state, OfferState::Offer | OfferState::Failed) => {
-                    offer.on_windows_connected();
-                    true
-                }
-                _ => false,
-            }
-        };
-        self.shared.changed.notify_all();
-        if changed {
-            self.shared.raise(Raise { offers: true, nearby: false });
+        let mut st = lock(&self.shared.state);
+        st.attaches += 1;
+        let mut changed = false;
+        if let Some(pair) = st.pairs.get_mut(&address)
+            && pair.link_up
+            && let Some(offer) = &mut pair.offer
+            && matches!(offer.state, OfferState::Offer | OfferState::Failed)
+        {
+            offer.on_windows_connected();
+            changed = true;
         }
+        drop(st);
+        self.shared.changed.notify_all();
+        if changed { self.shared.raise(Raise { offers: true, nearby: false }); }
     }
 
     /// The paired pairs or their keys changed (`ManagerEvent::DevicesChanged`, new keys).
@@ -428,6 +439,7 @@ impl Nearby {
                                 present: false,
                                 lid_open: false,
                                 bud_in_case: false,
+                                in_case_once: false,
                                 in_closed_case: false,
                                 closed_since: None,
                                 last_case: None,
@@ -472,22 +484,27 @@ impl Nearby {
         s.raise(raise);
     }
 
-    /// User clicked Connect (or Retry): asks Windows to connect audio, waits up to the connect
-    /// budget for the link and the attach, then switches the session to this pair. Blocks until
-    /// done.
+    /// Connect or Retry: asks Windows to connect audio and waits up to the connect budget
+    /// (30 s, with one re-page for sleepy buds) for the link and the attach, then switches
+    /// the session to this pair; a link that comes up late still gets at least 3 s to attach.
+    /// Blocks until done. A cancel stops the wait, but cannot undo a request Windows
+    /// already accepted.
     pub fn connect(&self, address: u64) {
+        self.connect_if_offered(address, || false);
+    }
+
+    /// Claim an actionable offer under the state lock. False means the caller
+    /// should use the normal connection path (the offer disappeared or changed).
+    pub fn connect_if_offered(&self, address: u64, cancelled: impl FnOnce() -> bool) -> bool {
         let s = &self.shared;
         let id = CONNECTS.fetch_add(1, Ordering::Relaxed);
         {
             let mut st = lock(&s.state);
-            let Some(pair) = st.pairs.get_mut(&address) else {
-                log::info!("nearby: connect {}: ignored, no pair", mac::format(address));
-                return;
-            };
+            if st.stopped { return false; }
+            let Some(pair) = st.pairs.get_mut(&address) else { return false };
             let link_up = pair.link_up;
             let Some(offer) = pair.offer.as_mut().filter(|o| matches!(o.state, OfferState::Offer | OfferState::Failed)) else {
-                log::info!("nearby: connect {}: ignored, offer {:?}", mac::format(address), pair.offer.as_ref().map(|o| o.state));
-                return;
+                return false;
             };
             log::info!("nearby: connect {}: offer {:?} -> Connecting, link up {link_up}", mac::format(address), offer.state);
             offer.state = OfferState::Connecting;
@@ -496,25 +513,46 @@ impl Nearby {
         }
         s.raise(Raise { offers: true, nearby: false });
 
-        // One budget for link up and attach. A refused request still waits: Windows or the AirPods
-        // may connect anyway, and only "no link" or "no attach" within the budget is a failure.
-        let deadline = Instant::now() + s.timings.ms(CONNECT_TIMEOUT_MS);
-        match s.host.connect_audio(address) {
-            Ok(()) => log::info!("nearby: connect {}: audio connect requested", mac::format(address)),
-            Err(e) => log::info!("nearby: connect {}: audio connect refused: {e}", mac::format(address)),
+        // A cancellation before we claimed the offer could not clear pair.connect.
+        // From here on cancel_pair wakes waiters and invalidates this request ID.
+        if cancelled() {
+            self.cancel_pair(address);
+            return true;
         }
+
+        // Allow one more page for sleepy buds or a link lost while opening AAP.
+        // Never page an already connected pair. A late link still needs time for AAP.
+        let start = Instant::now();
+        let deadline = start + s.timings.ms(CONNECT_TIMEOUT_MS);
         let mut result = OfferState::Failed;
-        match self.wait_link(address, id, deadline) {
-            Some(true) => {
-                log::info!("nearby: connect {}: link up, attaching", mac::format(address));
-                let attached = s.host.attach(address) || self.wait_attach(address, deadline);
-                log::info!("nearby: connect {}: attached {attached}", mac::format(address));
-                if attached {
-                    result = OfferState::Connected;
+        for attempt in 0..2 {
+            let Some(up) = self.connect_link(address, id) else { break };
+            if !up {
+                if Instant::now() >= deadline { break; }
+                if let Err(e) = s.host.connect_audio(address) {
+                    log::info!("nearby: connect {}: audio connect refused: {e}", mac::format(address));
                 }
             }
-            Some(false) => log::info!("nearby: connect {}: no link within the budget", mac::format(address)),
-            None => log::info!("nearby: connect {}: cancelled", mac::format(address)),
+            let until = if attempt == 0 { start + s.timings.ms(6000) } else { deadline };
+            match self.wait_link(address, id, until) {
+                None => break,
+                Some(false) => {
+                    // A missed Windows event must not turn a working link into a
+                    // second page. The recheck can synchronously call link_changed.
+                    s.host.recheck_link(address);
+                    if self.connect_link(address, id) != Some(true) { continue; }
+                }
+                Some(true) => {}
+            }
+            let attach_until = deadline.max(Instant::now() + s.timings.ms(3000));
+            let attached = s.host.attach(address) || self.wait_attach(address, id, attach_until);
+            // The link may already have dropped by the time the worker returns.
+            if attached && self.connect_link(address, id) == Some(true) {
+                result = OfferState::Connected;
+                break;
+            }
+            // The manager already retries AAP while the link is up.
+            if self.connect_link(address, id) != Some(false) { break; }
         }
 
         let changed = {
@@ -533,6 +571,12 @@ impl Nearby {
         if changed {
             s.raise(Raise { offers: true, nearby: false });
         }
+        true
+    }
+
+    fn connect_link(&self, address: u64, id: u64) -> Option<bool> {
+        let (current, up) = lock(&self.shared.state).pairs.get(&address)?.connect?;
+        (current == id).then_some(up)
     }
 
     /// `Some(true)` once the link is up, `Some(false)` at the deadline, `None` when cancelled.
@@ -555,7 +599,7 @@ impl Nearby {
 
     /// `host.attach` failed, but its retries (or the link-up attach) may still attach the pair
     /// within the budget.
-    fn wait_attach(&self, address: u64, deadline: Instant) -> bool {
+    fn wait_attach(&self, address: u64, id: u64, deadline: Instant) -> bool {
         let s = &self.shared;
         loop {
             let seen = lock(&s.state).attaches;
@@ -564,6 +608,9 @@ impl Nearby {
             }
             let mut st = lock(&s.state);
             while st.attaches == seen {
+                if st.pairs.get(&address).and_then(|p| p.connect) != Some((id, true)) {
+                    return false;
+                }
                 let now = Instant::now();
                 if now >= deadline || st.stopped {
                     return false;
@@ -573,12 +620,18 @@ impl Nearby {
         }
     }
 
+    /// Cancelling one popup must not interrupt a different pair's connection.
+    pub fn cancel_pair(&self, address: u64) { self.cancel_matching(Some(address)); }
+
     /// Stops waiting for every connect in progress; those offers go back to [`OfferState::Offer`].
-    pub fn cancel_connect(&self) {
+    pub fn cancel_connect(&self) { self.cancel_matching(None); }
+
+    fn cancel_matching(&self, address: Option<u64>) {
         let changed = {
             let mut st = lock(&self.shared.state);
             let mut changed = false;
             for pair in st.pairs.values_mut() {
+                if address.is_some_and(|a| a != pair.address) { continue; }
                 if let (Some(_), Some(offer)) = (pair.connect.take(), &mut pair.offer) {
                     log::info!("nearby: connect {} cancelled: offer {:?} -> Offer", mac::format(pair.address), offer.state);
                     offer.state = OfferState::Offer;
@@ -642,20 +695,28 @@ fn update(pair: &mut Pair, data: &[u8], model: &'static AirPodsModel, batteries:
         pair.present = true;
     }
     let was_open = pair.lid_open;
-    if proximity::is_lid_open(data) {
+    // A bud outside the case can report itself in the case for a single advert: a bud counts as in
+    // the case at once when the pair already believes one is (or just came back), and otherwise
+    // once the next advert says so too. A real bud stays there, a misreport does not.
+    let claimed = proximity::is_bud_in_case(data);
+    let bud_in_case = claimed && (arrived || pair.bud_in_case || pair.in_case_once);
+    pair.in_case_once = claimed && !bud_in_case;
+    // A bud outside the case cannot see the lid and keeps advertising the lid byte from the last
+    // time it was inside ("open", once the buds were taken out): the lid is read only while a bud
+    // is in the case, and the lid state otherwise stays as it was.
+    if bud_in_case && proximity::is_lid_open(data) {
         pair.closed_since = None;
         pair.lid_open = true;
-    } else if !was_open || proximity::are_both_in_case(data) || model.single_battery {
+    } else if bud_in_case && (!was_open || proximity::are_both_in_case(data) || model.single_battery) {
         pair.closed_since = None;
         pair.lid_open = false;
-    } else {
+    } else if bud_in_case {
         let since = *pair.closed_since.get_or_insert(now);
         if now.duration_since(since) >= settle {
             pair.closed_since = None;
             pair.lid_open = false;
         }
     }
-    let bud_in_case = proximity::is_bud_in_case(data);
     if arrived || was_open != pair.lid_open || bud_in_case != pair.bud_in_case {
         log::info!(
             "nearby: {} lid {}, bud in case {bud_in_case}, link up {}",
@@ -665,7 +726,7 @@ fn update(pair: &mut Pair, data: &[u8], model: &'static AirPodsModel, batteries:
         );
     }
     pair.bud_in_case = bud_in_case;
-    pair.in_closed_case = !pair.lid_open && proximity::are_both_in_case(data);
+    pair.in_closed_case = !pair.lid_open && bud_in_case && proximity::are_both_in_case(data);
     if let Some(offer) = &mut pair.offer {
         if offer.should_hide_for_lid(pair.lid_open, bud_in_case) {
             log::info!("nearby: offer {} removed: lid closed (was {:?})", mac::format(pair.address), offer.state);
@@ -695,25 +756,22 @@ fn update(pair: &mut Pair, data: &[u8], model: &'static AirPodsModel, batteries:
 // Under the state lock. Windows connecting on its own keeps the same popup (as Connected); only an
 // explicit dismissal or a reliable case close ends it. An explicit connect still waits for its attach.
 fn set_link_up(pair: &mut Pair, up: bool) -> bool {
-    if pair.link_up != up {
-        log::info!(
-            "nearby: {} link {}, connect waiting {}, offer {:?}",
-            mac::format(pair.address),
-            if up { "up" } else { "down" },
-            pair.connect.is_some(),
-            pair.offer.as_ref().map(|o| o.state)
-        );
-    }
+    if pair.link_up == up { return false; }
+    log::info!(
+        "nearby: {} link {}, connect waiting {}, offer {:?}",
+        mac::format(pair.address),
+        if up { "up" } else { "down" },
+        pair.connect.is_some(),
+        pair.offer.as_ref().map(|o| o.state)
+    );
     pair.link_up = up;
+    if let Some((_, link)) = &mut pair.connect { *link = up; }
     if !up {
         if pair.offer.as_ref().is_some_and(|o| o.state == OfferState::Connected) {
             pair.offer = None;
             return true;
         }
         return false;
-    }
-    if let Some((_, link)) = &mut pair.connect {
-        *link = true;
     }
     match &mut pair.offer {
         Some(offer) if matches!(offer.state, OfferState::Offer | OfferState::Failed) => {
@@ -765,8 +823,10 @@ fn expiry_loop(s: &Shared) {
             pair.present = false;
             pair.lid_open = false;
             pair.closed_since = None;
-            // So the first advert after the absence neither misses nor fakes a "bud left the case" edge.
+            // So the first advert after the absence neither misses nor fakes a "bud left the case" edge,
+            // and is trusted on its own.
             pair.bud_in_case = false;
+            pair.in_case_once = false;
             log::info!("nearby: {} gone (no adverts for 45 s), offer {:?}", mac::format(pair.address), pair.offer.as_ref().map(|o| o.state));
             if pair.offer.as_ref().is_some_and(|o| matches!(o.state, OfferState::Offer | OfferState::Failed)) {
                 pair.offer = None;

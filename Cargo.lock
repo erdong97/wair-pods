@@ -3200,7 +3200,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "wair-app"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "log",
  "rune",
@@ -3214,7 +3214,7 @@ dependencies = [
 
 [[package]]
 name = "wair-audio"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "cc",
  "libloading",
@@ -3227,7 +3227,7 @@ dependencies = [
 
 [[package]]
 name = "wair-battery"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "log",
  "windows",
@@ -3237,7 +3237,7 @@ dependencies = [
 
 [[package]]
 name = "wair-core"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "log",
  "serde_json",
@@ -3246,11 +3246,11 @@ dependencies = [
 
 [[package]]
 name = "wair-ipc"
-version = "0.5.4"
+version = "0.6.0"
 
 [[package]]
 name = "wair-service"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "log",
  "wair-core",
@@ -3260,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "wair-win"
-version = "0.5.4"
+version = "0.6.0"
 dependencies = [
  "log",
  "wair-core",

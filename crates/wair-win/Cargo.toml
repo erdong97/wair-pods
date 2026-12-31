@@ -30,13 +30,17 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Services",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_RemoteDesktop",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Devices_Bluetooth_Advertisement",
+    "Devices_Enumeration",
     "Foundation_Collections",
+    "Media_Audio",
     "Storage_Streams",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Media_Audio",
@@ -46,4 +50,5 @@ windows = { version = "0.62", features = [
     "Win32_System_Registry",
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
 ] }

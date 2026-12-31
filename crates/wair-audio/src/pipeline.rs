@@ -735,13 +735,14 @@ impl Inner {
     fn detached(&self, address: u64) {
         {
             let mut st = self.lock();
-            if st.session.as_ref().is_some_and(|s| s.address() == address) {
-                st.session = None;
-                self.attached.store(0, Ordering::SeqCst);
-                st.keep_on = false;
-                self.reset_hands_free_locked(&mut st);
-                self.update_status_locked(&mut st, "session detached");
-            }
+            // A delayed detach for another pair must not reset the active
+            // decoder, partially assembled frame and loaded processing stages.
+            if st.session.as_ref().is_none_or(|s| s.address() != address) { return; }
+            st.session = None;
+            self.attached.store(0, Ordering::SeqCst);
+            st.keep_on = false;
+            self.reset_hands_free_locked(&mut st);
+            self.update_status_locked(&mut st, "session detached");
         }
         log::info!(target: "mic", "session {} detached", mac::format(address));
         let (done, reset) = mpsc::channel();

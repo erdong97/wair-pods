@@ -41,7 +41,14 @@ pub fn init(choice: &str) {
 pub fn set(choice: &str) {
     let locales = LOCALES.read().unwrap_or_else(|e| e.into_inner());
     let Some(locales) = locales.as_ref() else { return };
-    let resolved = locales.resolve(choice, &wair_win::language::user_ui_language());
+    let mut resolved = locales.resolve(choice, &wair_win::language::user_ui_language());
+    // Apply branding before formatting, so device names and user values stay untouched.
+    for (key, label) in &mut resolved.labels {
+        if key != "legal.licenseBody" && label.contains("wair-pods") {
+            *label = label.replace("github.com/Yurcek/wair-pods", "github.com/Liu223344/wair-pods")
+                .replace("wair-pods", "wair-pods");
+        }
+    }
     log::info!("i18n: {} ({} labels)", resolved.code, resolved.labels.len());
     *LOCALE.write().unwrap_or_else(|e| e.into_inner()) = Some(resolved);
 }

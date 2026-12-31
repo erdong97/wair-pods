@@ -118,7 +118,7 @@ pub fn battery(p: &Pal) -> Vec<El> {
         let body = if snap.scanning || snap.scanned_at.is_none() {
             t("battery.scanning")
         } else {
-            t("battery.empty")
+            t("battery.devicesEmpty")
         };
         out.extend(group(
             "battery-empty",

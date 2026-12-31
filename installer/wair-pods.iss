@@ -10,13 +10,14 @@
 AppId={{08E1B0A8-4D58-46F6-B9EC-006F5CC3A69F}
 AppName=wair-pods
 AppVersion={#AppVersion}
+AppVerName=wair-pods {#AppVersion}
 AppPublisher=wair-pods
 AppPublisherURL=https://github.com/Yurcek/wair-pods
 AppSupportURL=https://github.com/Yurcek/wair-pods/issues
 AppUpdatesURL=https://github.com/Yurcek/wair-pods/releases
 AppCopyright=Copyright (C) 2026 fpndev (rimjoeh) <rimjoeh@gmail.com>; modifications (C) 2026 Yurcek
 VersionInfoVersion={#AppVersion}
-UninstallDisplayName=wair-pods
+UninstallDisplayName=wair-pods {#AppVersion}
 UninstallDisplayIcon={app}\wair-pods.exe
 DefaultDirName={autopf}\wair-pods
 DisableProgramGroupPage=yes
@@ -47,8 +48,6 @@ Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "TERMS.rtf"
 [CustomMessages]
 zh.TaskStartup=登录时启动 wair-pods
 en.TaskStartup=Start wair-pods when I sign in
-zh.TaskAutoUpdate=自动保持 wair-pods 为最新版本
-en.TaskAutoUpdate=Keep wair-pods up to date automatically
 zh.WhoSetup=安装程序
 en.WhoSetup=Setup
 zh.WhoUninstall=卸载程序
@@ -77,10 +76,18 @@ zh.TestModeOffFailed=%1 无法关闭 Windows 测试模式。
 en.TestModeOffFailed=%1 could not turn Windows Test Mode off.
 zh.PreparingBluetooth=正在准备蓝牙...
 en.PreparingBluetooth=Preparing Bluetooth...
-zh.UsbipInstallFailed=安装程序无法安装 wair-pods 蓝牙功能所需的组件（usbip-win2）：%1 未安装任何内容。
-en.UsbipInstallFailed=Setup could not install a part wair-pods needs for Bluetooth (usbip-win2): %1 Nothing was installed.
-zh.UsbipInstallFailedCode=安装程序无法安装 wair-pods 蓝牙功能所需的组件（usbip-win2，错误 %1）。未安装任何内容。
-en.UsbipInstallFailedCode=Setup could not install a part wair-pods needs for Bluetooth (usbip-win2, error %1). Nothing was installed.
+zh.UsbipStartFailed=无法启动 wair-pods 蓝牙功能所需的组件（usbip-win2）安装程序：%1 未安装任何内容。
+en.UsbipStartFailed=Could not start the installer for a part wair-pods needs for Bluetooth (usbip-win2): %1 Nothing was installed.
+zh.UsbipBlocked=USBip 安装准备失败（错误 7）。请退出使用 USBip 的程序。确认其他软件不再需要旧版 USBip 后，在 Windows 设置的「已安装的应用」中卸载 USBip，重启后重试。
+en.UsbipBlocked=USBip setup blocked (error 7). Close apps using USBip. If no other app needs the old USBip, uninstall USBip in Windows Settings > Apps, restart Windows and try again.
+zh.UsbipNeedsRestart=USBip 需要重启（错误 8）。请重启 Windows 后重试。
+en.UsbipNeedsRestart=USBip needs a restart (error 8). Restart Windows and try again.
+zh.UsbipNotFound=USBip 已结束，但未找到 usbip.exe，请检查 USBip 的安装位置。
+en.UsbipNotFound=USBip finished but usbip.exe was not found. Check its installation folder.
+zh.UsbipFailedCode=USBip 安装失败（错误 %1）。
+en.UsbipFailedCode=USBip installation failed (error %1).
+zh.SetupLog=安装日志：
+en.SetupLog=Setup log:
 zh.FirmwareRestartAsk=现在重启进入电脑的固件设置吗？
 en.FirmwareRestartAsk=Restart into your PC's firmware settings now?
 zh.FirmwareRestartBody=请先保存你的工作。安装程序将关闭且不更新 wair-pods；Windows 启动后请重新运行它。
@@ -145,8 +152,8 @@ zh.SettingUpAdapter=正在设置蓝牙适配器...
 en.SettingUpAdapter=Setting up the Bluetooth adapter...
 zh.ServiceStartFailed=wair-pods 已安装，但安装程序无法开始设置其后台服务：%1
 en.ServiceStartFailed=wair-pods was installed, but Setup could not start setting up its background service: %1
-zh.ServiceSetupFailed=wair-pods 已安装，但其后台服务无法完成设置（错误 %1）。在此之前 wair-pods 无法连接你的 AirPods。
-en.ServiceSetupFailed=wair-pods was installed, but its background service could not be set up (error %1). wair-pods cannot connect to your AirPods until it is.
+zh.ServiceSetupFailed=wair-pods 已安装，但其后台服务无法完成设置（错误 %1）。在此之前 wair-pods 无法连接你的 AirPods。详情见安装日志：
+en.ServiceSetupFailed=wair-pods was installed, but its background service could not be set up (error %1). wair-pods cannot connect to your AirPods until it is. Details are in the setup log:
 zh.TurningTestModeOff=正在关闭 Windows 测试模式...
 en.TurningTestModeOff=Turning Windows Test Mode off...
 zh.AdapterBackMissing=卸载程序无法把你的蓝牙适配器交还给 Windows：缺少一个 wair-pods 文件。它保留了 usbip-win2。请重新安装 wair-pods，然后再卸载它。
@@ -157,15 +164,16 @@ zh.AdapterBackFailed=卸载程序无法把你的蓝牙适配器交还给 Windows
 en.AdapterBackFailed=Uninstall could not give your Bluetooth adapter back to Windows (error %1), so it kept usbip-win2. If Bluetooth does not work after you restart Windows, install wair-pods again.
 zh.UsbipRemoveFailed=卸载程序无法移除 usbip-win2（错误 %1）。你可以在 Windows 设置的「应用」中自行移除它。
 en.UsbipRemoveFailed=Uninstall could not remove usbip-win2 (error %1). You can remove it yourself in Windows Settings, Apps.
-zh.RemoveSettingsAsk=同时移除你的 wair-pods 设置吗？
-en.RemoveSettingsAsk=Also remove your wair-pods settings?
+zh.RemoveSettingsAsk=同时移除你的 wair-pods 设置和本地心率历史记录吗？
+en.RemoveSettingsAsk=Also remove your wair-pods settings and local heart rate history?
+zh.HeartBackupFailed=无法打开心率备份。是否在不导出的情况下继续卸载？
+en.HeartBackupFailed=Could not open heart rate backup. Continue uninstalling without exporting?
 zh.TestModeOffAsk=同时关闭 Windows 测试模式吗？这将在重启 Windows 后生效。
 en.TestModeOffAsk=Turn Windows Test Mode off as well? This takes effect after you restart Windows.
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: startup; Description: "{cm:TaskStartup}"; Check: IsFirstInstall
-Name: autoupdate; Description: "{cm:TaskAutoUpdate}"
 
 [InstallDelete]
 ; Service files the previous update moved aside while the service used them (see MoveServiceFilesAside).
@@ -214,8 +222,8 @@ Type: files; Name: "{app}\drivers\installed.txt"
 Type: filesandordirs; Name: "{commonappdata}\WPods\updates"
 
 [Icons]
-Name: "{autoprograms}\wair-pods"; Filename: "{app}\wair-pods.exe"
-Name: "{autodesktop}\wair-pods"; Filename: "{app}\wair-pods.exe"; Tasks: desktopicon
+Name: "{autoprograms}\wair-pods"; Comment: "wair-pods {#AppVersion}"; Filename: "{app}\wair-pods.exe"
+Name: "{autodesktop}\wair-pods"; Comment: "wair-pods {#AppVersion}"; Filename: "{app}\wair-pods.exe"; Tasks: desktopicon
 
 [Run]
 ; The app writes the HKCU Run value itself, as the user who started Setup (never the elevating admin).
@@ -287,12 +295,12 @@ var
   BitLockerSuspendedByRun: Boolean;
   // This run installed usbip-win2, which works only after a restart.
   UsbipJustInstalled: Boolean;
+  // A failed child installer may have left usbip.exe behind. Re-check on Retry.
+  UsbipFailed: Boolean;
   // The stamp of the service files MoveServiceFilesAside renamed ('' = none moved, or moved back).
   MovedAsideStamp: String;
   // The files are installed (ssPostInstall reached): no rollback can take the new service files away any more.
   FilesInstalled: Boolean;
-  // The Select Tasks page was shown (it shows the current auto-update choice, see CurPageChanged).
-  TasksPageShown: Boolean;
   // This run updates the C# version (its WPods.exe or WPods.Service.exe was in {app} when the install started).
   LegacyInstall: Boolean;
   // HandOverLegacyService stopped the C# service with the adapter kept on WinUSB; a copy of it is in {tmp}\legacy.
@@ -544,11 +552,29 @@ var
   Value: Cardinal;
 begin
   Result := RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'WaitsForRestart', Value) and (Value = 1);
+  // Windows removes this volatile subkey on reboot even if the service fails to start.
+  if Result and RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'RestartScoped', Value) and (Value = 1) then
+    Result := RegKeyExists(HKLM64, 'SOFTWARE\WPods\Service\RestartThisBoot');
 end;
 
 function ServiceRegistered: Boolean;
 begin
   Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\' + ServiceName);
+end;
+
+function UsbipError(Code: Integer; Started: Boolean): String;
+begin
+  if not Started then
+    Result := FmtMessage(Msg('UsbipStartFailed'), [SysErrorMessage(Code)])
+  else if Code = 7 then
+    Result := Msg('UsbipBlocked')
+  else if Code = 8 then
+    Result := Msg('UsbipNeedsRestart')
+  else if Code = 0 then
+    Result := Msg('UsbipNotFound')
+  else
+    Result := FmtMessage(Msg('UsbipFailedCode'), [IntToStr(Code)]);
+  Result := Result + #13#10 + Msg('SetupLog') + ExpandConstant('{log}');
 end;
 
 // Installs the bundled usbip-win2 and records it for Uninstall. Returns '' on success, else the error to show.
@@ -567,10 +593,10 @@ begin
     // No desktop shortcut: usbip-win2 is a part of wair-pods, not an app the user opens.
     if not Exec(ExpandConstant('{tmp}\' + UsbipSetup), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!desktopicon" ' +
       '/LOG="' + LogFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Result := FmtMessage(Msg('UsbipInstallFailed'), [SysErrorMessage(Code)])
+      Result := UsbipError(Code, False)
     else begin
       Log(Format('usbip-win2 installer exit code: %d', [Code]));
-      if UsbipInstalled then begin
+      if (Code = 0) and UsbipInstalled then begin
         UsbipJustInstalled := True;
         if not RegWriteDWordValue(HKLM64, WPodsKey, 'UsbipInstalledByWPods', 1) then
           Log('Could not record HKLM64\SOFTWARE\WPods\UsbipInstalledByWPods.');
@@ -579,7 +605,7 @@ begin
         if LoadStringsFromFile(LogFile, Lines) then
           for I := 0 to GetArrayLength(Lines) - 1 do
             Log('usbip-win2: ' + Lines[I]);
-        Result := FmtMessage(Msg('UsbipInstallFailedCode'), [IntToStr(Code)]);
+        Result := UsbipError(Code, True);
       end;
     end;
   finally
@@ -939,17 +965,7 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 var
   Problem: Integer;
-  AutoUpdate: Cardinal;
 begin
-  // An update shows the auto-update choice as it is now (the app may have changed it), not the one Setup remembers.
-  if (CurPageID = wpSelectTasks) and not TasksPageShown then begin
-    TasksPageShown := True;
-    if RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', AutoUpdate) then
-      if AutoUpdate = 0 then
-        WizardSelectTasks('!autoupdate')
-      else
-        WizardSelectTasks('autoupdate');
-  end;
   if LeavePage <> nil then
     if CurPageID = LeavePage.ID then
       UpdateLeavePage(nil);
@@ -973,8 +989,10 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not UsbipInstalled then
+  if UsbipFailed or not UsbipInstalled then begin
     Result := InstallUsbip;
+    UsbipFailed := Result <> '';
+  end;
 end;
 
 // Ends the app (wair-pods.exe, or the C# version's WPods.exe) from this install folder if Restart Manager did not
@@ -1078,19 +1096,29 @@ begin
     Result := True;
 end;
 
-// The service reads this value and the app's switch changes it; a silent update keeps the current choice.
-procedure SaveAutoUpdate;
+// Only migrate shortcuts for this installation. Preserve unrelated links.
+procedure MigrateShortcut(const Folder: String);
 var
-  Value: Cardinal;
+  OldLink, NewLink: String;
+  Shell, Shortcut: Variant;
 begin
-  if not TasksPageShown and RegQueryDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', Value) then
-    Exit;
-  if WizardIsTaskSelected('autoupdate') then
-    Value := 1
-  else
-    Value := 0;
-  if not RegWriteDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', Value) then
-    Log('Could not write HKLM\SOFTWARE\WPods\Service\AutoUpdate.');
+  OldLink := Folder + '\super-airpods.lnk';
+  NewLink := Folder + '\wair-pods.lnk';
+  if not FileExists(OldLink) then exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(OldLink);
+    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\wair-pods.exe')) <> 0 then exit;
+    if not FileExists(NewLink) then begin
+      if not RenameFile(OldLink, NewLink) then Log('Could not rename ' + OldLink);
+    end else begin
+      Shortcut := Shell.CreateShortcut(NewLink);
+      if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\wair-pods.exe')) = 0 then
+        DeleteFile(OldLink);
+    end;
+  except
+    Log('Shortcut migration skipped: ' + GetExceptionMessage);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -1105,6 +1133,8 @@ begin
     else if not MoveServiceFilesAside then
       StopService;
   end else if CurStep = ssPostInstall then begin
+    MigrateShortcut(ExpandConstant('{autoprograms}'));
+    MigrateShortcut(ExpandConstant('{autodesktop}'));
     FilesInstalled := True;
     // Old drivers go before Test Mode does: a test-signed driver left behind would fail to load without it.
     if LegacyDriversLeft then
@@ -1121,8 +1151,9 @@ begin
         WizardForm.StatusLabel.Caption := Msg('TurningTestModeOff');
         LeaveTestMode(True);
       end;
-    if not FromService then
-      SaveAutoUpdate;
+    // Reset the legacy preference even on an upgrade.
+    if not RegWriteDWordValue(HKLM64, 'SOFTWARE\WPods\Service', 'AutoUpdate', 0) then
+      Log('Could not reset legacy AutoUpdate.');
   end;
 end;
 
@@ -1230,6 +1261,29 @@ begin
   if RegQueryStringValue(HKCU, RunKey, Name, Startup) and
     (Pos(Lowercase(ExpandConstant('{app}\') + Exe), Lowercase(Startup)) > 0) then
     RegDeleteValue(HKCU, RunKey, Name);
+end;
+
+// The in-app entry has already offered a backup in the signed-in user's session.
+function InitializeUninstall(): Boolean;
+var
+  Code, I: Integer;
+  Exe: String;
+begin
+  Result := True;
+  if UninstallSilent then exit;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/HEARTCHECKED') = 0 then exit;
+  // The app distinguishes an empty archive from an unreadable one before continuing.
+  Exe := ExpandConstant('{app}\wair-pods.exe');
+  if FileExists(Exe) then begin
+    if Exec(Exe, '--backup-before-uninstall', ExpandConstant('{app}'), SW_SHOWNORMAL,
+        ewWaitUntilTerminated, Code) then begin
+      Result := Code = 0;
+      exit;
+    end;
+  end;
+  Result := MsgBox(Msg('HeartBackupFailed'),
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
