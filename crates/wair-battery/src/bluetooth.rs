@@ -103,6 +103,7 @@ pub fn scan_bluetooth(already: &[DeviceBattery]) -> (Vec<DeviceBattery>, Interfa
             link: Link::Bluetooth,
             percent: Some(percent),
             charging: None,
+            buds: None,
             product_id: None,
             updated: SystemTime::now(),
         });

@@ -81,6 +81,16 @@ fn device_row(device: &DeviceBattery) -> El {
     let percent = device.percent.map_or_else(|| "—".to_string(), |p| format!("{p}%"));
     let low = device.is_low(wair_battery::LOW_BATTERY_PERCENT);
     let mut desc = format!("{} · {}", device.brand.label(), link_label(device.link));
+    // True-wireless earbuds: each bud's own level (and the case's) beside the
+    // headline percentage, which stays the weaker bud. A bud that did not
+    // report shows "—" rather than disappearing, so one-bud use reads clearly.
+    if let Some(buds) = device
+        .buds
+        .and_then(|b| b.summary(&t("battery.left"), &t("battery.right"), &t("battery.case")))
+    {
+        desc.push_str(" · ");
+        desc.push_str(&buds);
+    }
     if let Some(state) = state_label(device) {
         desc.push_str(" · ");
         desc.push_str(&state);

@@ -228,8 +228,11 @@ fn open_battery(app: &AppHandle<State>) {
     app.open();
 }
 
-/// "Name\n85% · Charging" (the state only when charging or low), cut to the 127
-/// characters Windows shows, like `tray_glyph::for_snapshot`.
+/// "Name\n85% · Charging" (the state only when charging or low); earbuds with
+/// per-bud levels append them ("75% · Left 80% · Right 75% · Case 40%", the
+/// headline staying the weaker bud). Cut to the 127 characters Windows shows,
+/// like `tray_glyph::for_snapshot` — a very long device name can still push
+/// the tail past the cut, as before.
 fn tooltip(device: &DeviceBattery, percent: u8) -> String {
     let pct = tf("battery.pct", &[("pct", &percent.to_string())]);
     let state = if device.charging == Some(true) {
@@ -239,11 +242,19 @@ fn tooltip(device: &DeviceBattery, percent: u8) -> String {
     } else {
         None
     };
-    let tip = match state {
-        Some(state) => format!("{}\n{pct} \u{b7} {state}", device.name),
-        None => format!("{}\n{pct}", device.name),
-    };
-    tip.chars().take(127).collect()
+    let buds = device
+        .buds
+        .and_then(|b| b.summary(&t("battery.left"), &t("battery.right"), &t("battery.case")));
+    let mut line = pct;
+    if let Some(buds) = buds {
+        line.push_str(" \u{b7} ");
+        line.push_str(&buds);
+    }
+    if let Some(state) = state {
+        line.push_str(" \u{b7} ");
+        line.push_str(&state);
+    }
+    format!("{}\n{line}", device.name).chars().take(127).collect()
 }
 
 // ---- drawing ----------------------------------------------------------------------------------

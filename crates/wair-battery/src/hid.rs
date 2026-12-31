@@ -517,6 +517,7 @@ fn scan_logitech(interfaces: &[Interface], diags: &mut [InterfaceDiag], out: &mu
                 link: if receiver && index != 0xFF { Link::Receiver(Some(index)) } else { Link::Bluetooth },
                 percent: Some(reading.percent),
                 charging: Some(reading.charging),
+                buds: None,
                 product_id: Some(iface.product_id),
                 updated: SystemTime::now(),
             });
@@ -614,6 +615,7 @@ fn scan_razer(interfaces: &[Interface], diags: &mut [InterfaceDiag], out: &mut V
                 link: Link::Receiver(None),
                 percent: Some(percent),
                 charging,
+                buds: None,
                 product_id: Some(iface.product_id),
                 updated: SystemTime::now(),
             });
@@ -699,6 +701,7 @@ fn scan_generic(interfaces: &[Interface], diags: &mut [InterfaceDiag], out: &mut
                 link: Link::Usb,
                 percent: Some(percent),
                 charging: None,
+                buds: None,
                 product_id: Some(iface.product_id),
                 updated: SystemTime::now(),
             });

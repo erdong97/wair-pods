@@ -56,6 +56,76 @@ pub enum Link {
     Usb,
 }
 
+/// Per-bud levels of true-wireless earbuds that report each side separately.
+/// A side is `None` when that bud did not report (in the case, off, or out of
+/// range); `case` is `None` when the charging case reports no level of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BudsLevel {
+    pub left: Option<u8>,
+    pub right: Option<u8>,
+    pub left_charging: bool,
+    pub right_charging: bool,
+    pub case: Option<u8>,
+    pub case_charging: bool,
+}
+
+impl BudsLevel {
+    /// From a driver's raw reading, where a negative level (conventionally -1)
+    /// means "not reported" and anything over 100 is bogus; both become `None`.
+    /// `case` is the case's raw level and charging state, when it reports one.
+    pub fn from_raw(
+        left: i32,
+        right: i32,
+        left_charging: bool,
+        right_charging: bool,
+        case: Option<(i32, bool)>,
+    ) -> BudsLevel {
+        let level = |v: i32| (0..=100).contains(&v).then_some(v as u8);
+        BudsLevel {
+            left: level(left),
+            right: level(right),
+            left_charging,
+            right_charging,
+            case: case.and_then(|(v, _)| level(v)),
+            case_charging: case.is_some_and(|(_, charging)| charging),
+        }
+    }
+
+    /// The lower of the reported buds: the level the device as a whole is
+    /// judged by (main percentage, low-battery reminders). `None` when
+    /// neither bud reported.
+    pub fn weaker(&self) -> Option<u8> {
+        [self.left, self.right].into_iter().flatten().min()
+    }
+
+    /// Whether any part reported a level; an all-`None` reading carries no
+    /// information worth a line of its own.
+    pub fn has_levels(&self) -> bool {
+        self.left.is_some() || self.right.is_some() || self.case.is_some()
+    }
+
+    /// "Left 80% · Right 75% · Case 40%" with the caller's localized labels
+    /// (a bud that did not report shows "Left —", a charging part gets a ⚡,
+    /// the case appears only when it reported). `None` when nothing reported.
+    pub fn summary(&self, left: &str, right: &str, case: &str) -> Option<String> {
+        if !self.has_levels() {
+            return None;
+        }
+        let side = |label: &str, level: Option<u8>, charging: bool| match level {
+            Some(p) => format!("{label} {p}%{}", if charging { "⚡" } else { "" }),
+            None => format!("{label} —"),
+        };
+        let mut parts = vec![
+            side(left, self.left, self.left_charging),
+            side(right, self.right, self.right_charging),
+        ];
+        if self.case.is_some() {
+            parts.push(side(case, self.case, self.case_charging));
+        }
+        Some(parts.join(" · "))
+    }
+}
+
 /// One device's battery reading.
 #[derive(Clone, Debug)]
 pub struct DeviceBattery {
@@ -63,11 +133,17 @@ pub struct DeviceBattery {
     pub name: String,
     pub brand: Brand,
     pub link: Link,
-    /// Charge in percent, when the device reported one.
+    /// Charge in percent, when the device reported one. For earbuds with
+    /// per-bud levels this is the lower reported bud (see [`BudsLevel::weaker`]),
+    /// so the headline number and the low-battery reminders follow the side
+    /// that runs out first.
     pub percent: Option<u8>,
     /// `Some(true)` while charging (or full on the cable), `Some(false)` discharging,
     /// `None` when the protocol did not say.
     pub charging: Option<bool>,
+    /// Per-bud levels for true-wireless earbuds that report them; `None` for
+    /// everything else (mice, headsets, single-level earbuds).
+    pub buds: Option<BudsLevel>,
     /// USB product id, when the reader knows it (diagnostics for unknown models).
     pub product_id: Option<u16>,
     pub updated: SystemTime,
@@ -314,6 +390,44 @@ impl Drop for Poller {
     }
 }
 
+/// The display name for a BatteryHub reading. A driver `detail` breakdown
+/// ("L 80%, R 75%, case 40%") is folded into the name so nothing is lost —
+/// except when per-bud levels are present, because the page and the tray
+/// tooltip show those properly and the name would only repeat them. A coarse
+/// `level_text` ("Low", "Full") is folded in only when there is no numeric
+/// level to show instead.
+#[cfg(any(windows, test))]
+fn hub_display_name(
+    name: &str,
+    detail: &str,
+    level_text: &str,
+    percent: i32,
+    buds: Option<&BudsLevel>,
+) -> String {
+    if buds.is_some_and(BudsLevel::has_levels) {
+        name.to_string()
+    } else if !detail.is_empty() {
+        format!("{name} ({detail})")
+    } else if !level_text.is_empty() && percent < 0 {
+        format!("{name} ({level_text})")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The headline percentage for a BatteryHub reading: the lower reported bud
+/// when per-bud levels exist (the drivers already report it that way; taking
+/// it from the buds keeps the invariant ours), else the driver's own level.
+/// When neither bud reported the driver's level stands — some drivers fall
+/// back to the case level there.
+#[cfg(any(windows, test))]
+fn hub_percent(percent: i32, buds: Option<&BudsLevel>) -> Option<u8> {
+    if let Some(weaker) = buds.and_then(BudsLevel::weaker) {
+        return Some(weaker);
+    }
+    (0..=100).contains(&percent).then_some(percent as u8)
+}
+
 /// One pass of the vendored BatteryHub driver chain, mapped onto our model.
 /// AirPods entries are dropped: wair-pods itself owns those (the broadcast
 /// reader would also fight the service's adapter takeover for the same buds).
@@ -337,19 +451,18 @@ fn batteryhub_devices() -> Vec<DeviceBattery> {
             } else {
                 Link::Usb
             };
-            let mut name = s.name.clone();
-            if !s.detail.is_empty() {
-                name = format!("{name} ({})", s.detail);
-            } else if !s.level_text.is_empty() && s.percent < 0 {
-                name = format!("{name} ({})", s.level_text);
-            }
+            let buds = s.buds.map(|b| {
+                BudsLevel::from_raw(b.left, b.right, b.left_charging, b.right_charging, b.case)
+            });
+            let name = hub_display_name(&s.name, &s.detail, &s.level_text, s.percent, buds.as_ref());
             let _ = s.kind == DeviceKind::Other;
             DeviceBattery {
                 name,
                 brand,
                 link,
-                percent: (0..=100).contains(&s.percent).then_some(s.percent as u8),
+                percent: hub_percent(s.percent, buds.as_ref()),
                 charging: Some(s.charging || s.full),
+                buds,
                 product_id: s.hw.map(|(_, pid)| pid),
                 updated: SystemTime::now(),
             }
@@ -368,6 +481,7 @@ mod low_battery_tests {
             link: Link::Receiver(None),
             percent,
             charging,
+            buds: None,
             product_id: Some(0xC539),
             updated: SystemTime::now(),
         }
@@ -466,5 +580,131 @@ mod low_battery_tests {
         assert_eq!(check_low_battery(&devices).len(), 1);
         assert!(check_low_battery(&devices).is_empty());
         assert!(check_low_battery(&[]).is_empty()); // clear the shared state again
+    }
+}
+
+#[cfg(test)]
+mod buds_tests {
+    use super::*;
+
+    #[test]
+    fn both_buds_and_case_map_through() {
+        let buds = BudsLevel::from_raw(80, 75, false, true, Some((40, true)));
+        assert_eq!(
+            buds,
+            BudsLevel {
+                left: Some(80),
+                right: Some(75),
+                left_charging: false,
+                right_charging: true,
+                case: Some(40),
+                case_charging: true,
+            }
+        );
+        assert_eq!(buds.weaker(), Some(75));
+        assert!(buds.has_levels());
+        assert_eq!(
+            buds.summary("Left", "Right", "Case").as_deref(),
+            Some("Left 80% · Right 75%⚡ · Case 40%⚡")
+        );
+    }
+
+    #[test]
+    fn one_bud_offline_shows_a_placeholder() {
+        // -1 is the drivers' "not reported" (in the case or off).
+        let buds = BudsLevel::from_raw(-1, 70, false, false, None);
+        assert_eq!(buds.left, None);
+        assert_eq!(buds.right, Some(70));
+        assert_eq!(buds.case, None);
+        assert_eq!(buds.weaker(), Some(70), "the reported bud is the headline level");
+        assert_eq!(buds.summary("L", "R", "Case").as_deref(), Some("L — · R 70%"));
+    }
+
+    #[test]
+    fn case_only_and_empty_readings() {
+        // Neither bud out, but the case reported: still worth showing.
+        let buds = BudsLevel::from_raw(-1, -1, false, false, Some((55, false)));
+        assert_eq!(buds.weaker(), None);
+        assert!(buds.has_levels());
+        assert_eq!(buds.summary("L", "R", "Case").as_deref(), Some("L — · R — · Case 55%"));
+        // Nothing at all: no summary line.
+        let buds = BudsLevel::from_raw(-1, -1, false, false, None);
+        assert!(!buds.has_levels());
+        assert_eq!(buds.summary("L", "R", "Case"), None);
+    }
+
+    #[test]
+    fn out_of_range_levels_are_not_reported() {
+        let buds = BudsLevel::from_raw(127, -5, false, false, Some((101, true)));
+        assert_eq!(buds.left, None);
+        assert_eq!(buds.right, None);
+        assert_eq!(buds.case, None);
+        assert_eq!(BudsLevel::from_raw(0, 100, false, false, None).weaker(), Some(0));
+    }
+
+    #[test]
+    fn buds_devices_do_not_repeat_the_detail_in_the_name() {
+        let buds = BudsLevel::from_raw(80, 75, false, false, Some((40, false)));
+        assert_eq!(
+            hub_display_name("Buds Pro", "L 80%, R 75%, case 40%", "", 75, Some(&buds)),
+            "Buds Pro",
+            "per-bud levels are shown on the card and tooltip, not in the name"
+        );
+        // No per-bud levels: the detail fold-in stays, so nothing is lost
+        // (drivers that only write a detail breakdown keep showing it).
+        assert_eq!(
+            hub_display_name("Buds Pro", "L 80%, R 75%", "", 75, None),
+            "Buds Pro (L 80%, R 75%)"
+        );
+        let empty = BudsLevel::from_raw(-1, -1, false, false, None);
+        assert_eq!(
+            hub_display_name("Buds Pro", "L –, R –", "", -1, Some(&empty)),
+            "Buds Pro (L –, R –)",
+            "an all-unreported buds reading does not suppress the detail"
+        );
+        // The coarse level text fallback is unchanged.
+        assert_eq!(hub_display_name("Mouse", "", "Low", -1, None), "Mouse (Low)");
+        assert_eq!(hub_display_name("Mouse", "", "Low", 42, None), "Mouse");
+        assert_eq!(hub_display_name("Mouse", "", "", 42, None), "Mouse");
+    }
+
+    #[test]
+    fn headline_percent_is_the_weaker_bud() {
+        let buds = BudsLevel::from_raw(80, 15, false, false, Some((90, false)));
+        assert_eq!(hub_percent(80, Some(&buds)), Some(15), "the lower bud wins over the driver level");
+        let one = BudsLevel::from_raw(-1, 33, false, false, None);
+        assert_eq!(hub_percent(-1, Some(&one)), Some(33));
+        // Neither bud reported: the driver's level stands (case fallback).
+        let case_only = BudsLevel::from_raw(-1, -1, false, false, Some((55, false)));
+        assert_eq!(hub_percent(55, Some(&case_only)), Some(55));
+        // No buds at all: the driver's level, range-checked as before.
+        assert_eq!(hub_percent(42, None), Some(42));
+        assert_eq!(hub_percent(-1, None), None);
+        assert_eq!(hub_percent(101, None), None);
+    }
+
+    #[test]
+    fn low_battery_judges_earbuds_by_the_weaker_bud() {
+        // The watcher reads the headline percent, which the mapping sets to
+        // the weaker bud: L 15% / R 90% reminds, L 90% / R 85% does not.
+        let earbuds = |left: i32, right: i32| {
+            let buds = BudsLevel::from_raw(left, right, false, false, None);
+            DeviceBattery {
+                name: "Buds Pro".to_string(),
+                brand: Brand::Bluetooth,
+                link: Link::Bluetooth,
+                percent: hub_percent(-1, Some(&buds)),
+                charging: Some(false),
+                buds: Some(buds),
+                product_id: None,
+                updated: SystemTime::now(),
+            }
+        };
+        let mut w = LowBatteryWatcher::new();
+        assert!(w.check(&[earbuds(90, 85)]).is_empty());
+        assert_eq!(
+            w.check(&[earbuds(15, 90)]),
+            vec![LowBatteryAlert { name: "Buds Pro".into(), percent: 15 }]
+        );
     }
 }
