@@ -426,9 +426,11 @@ const MODES: [(ListeningMode, &str); 4] = [
 ];
 
 fn available_modes(caps: Capabilities) -> Vec<(ListeningMode, &'static str)> {
+    // Off is an AAP listening mode (value 1) on every pair with noise
+    // control; ALLOW_OFF is only the separate "allow Off in the stem
+    // cycle" setting some models expose, so it must not gate the picker.
     MODES.iter().copied()
         .filter(|(m, _)| match m {
-            ListeningMode::Off => caps.has(Capabilities::ALLOW_OFF),
             ListeningMode::Adaptive => caps.has(Capabilities::ADAPTIVE),
             _ => true,
         })
