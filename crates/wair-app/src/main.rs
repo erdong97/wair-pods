@@ -524,6 +524,7 @@ fn demo_state() -> State {
             low_latency_mic: true,
             mic_mode: wair_core::settings::MicMode::VoiceIsolation,
             hd_voice: false,
+            auto_switch_mic: true,
         }],
         mic: demo_mic(),
         mixer: demo_mixer(),
@@ -590,6 +591,7 @@ fn demo_state() -> State {
             low_latency_mic: false,
             mic_mode: wair_core::settings::MicMode::Standard,
             hd_voice: true,
+            auto_switch_mic: true,
         });
     }
     if args.iter().any(|a| a == "--no-pairs") {

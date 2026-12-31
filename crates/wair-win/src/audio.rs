@@ -6,12 +6,12 @@
 use std::io;
 use std::ptr;
 
-use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_ContainerId;
+use windows::Win32::Devices::FunctionDiscovery::{PKEY_Device_ContainerId, PKEY_Device_FriendlyName};
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Media::Audio::{
     AUDCLNT_E_UNSUPPORTED_FORMAT, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, AudioSessionStateActive, DEVICE_STATE, DEVICE_STATE_ACTIVE,
-    DEVICE_STATE_UNPLUGGED, IAudioClient, IAudioSessionManager2, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, eAll,
-    eCapture, eConsole, eRender,
+    DEVICE_STATE_UNPLUGGED, ERole, IAudioClient, IAudioSessionManager2, IDeviceTopology, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX,
+    eAll, eCapture, eCommunications, eConsole, eRender,
 };
 use windows::Win32::Media::KernelStreaming::{
     IKsControl, KSIDENTIFIER, KSIDENTIFIER_0_0, KSPROPERTY_BTAUDIO, KSPROPERTY_ONESHOT_DISCONNECT, KSPROPERTY_ONESHOT_RECONNECT,
@@ -19,8 +19,8 @@ use windows::Win32::Media::KernelStreaming::{
 };
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
-use windows::Win32::System::Variant::VT_CLSID;
-use windows::core::{GUID, HRESULT, PCWSTR};
+use windows::Win32::System::Variant::{VT_CLSID, VT_LPWSTR};
+use windows::core::{GUID, HRESULT, IUnknown, IUnknown_Vtbl, PCWSTR};
 
 use crate::{bluetooth, com, wide};
 
@@ -219,6 +219,185 @@ fn one_shot(address: u64, property: KSPROPERTY_BTAUDIO, hands_free_only: bool) -
         (true, _) | (false, None) => Ok(()),
         (false, Some(e)) => Err(other(e)),
     }
+}
+
+// ---- default microphone switching ------------------------------------------------------------
+//
+// Windows has no public API to set the default endpoint; the Sound settings page uses the
+// undocumented IPolicyConfig. Only SetDefaultEndpoint is called; the ten methods before it are
+// declared (never called) to keep the vtable layout.
+
+/// CLSID_CPolicyConfigClient.
+const POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+
+#[allow(non_snake_case)]
+mod policy_config {
+    use super::*;
+
+    #[windows::core::interface("f8679f50-850a-41cf-9c72-430f290290c8")]
+    pub unsafe trait IPolicyConfig: IUnknown {
+        pub fn GetMixFormat(&self, device_id: PCWSTR, format: *mut *mut WAVEFORMATEX) -> HRESULT;
+        pub fn GetDeviceFormat(&self, device_id: PCWSTR, default: i32, format: *mut *mut WAVEFORMATEX) -> HRESULT;
+        pub fn ResetDeviceFormat(&self, device_id: PCWSTR) -> HRESULT;
+        pub fn SetDeviceFormat(&self, device_id: PCWSTR, endpoint_format: *mut WAVEFORMATEX, mix_format: *mut WAVEFORMATEX) -> HRESULT;
+        pub fn GetProcessingPeriod(&self, device_id: PCWSTR, default: i32, default_period: *mut i64, minimum_period: *mut i64) -> HRESULT;
+        pub fn SetProcessingPeriod(&self, device_id: PCWSTR, period: *mut i64) -> HRESULT;
+        pub fn GetShareMode(&self, device_id: PCWSTR, mode: *mut u32) -> HRESULT;
+        pub fn SetShareMode(&self, device_id: PCWSTR, mode: *mut u32) -> HRESULT;
+        pub fn GetPropertyValue(&self, device_id: PCWSTR, key: *const core::ffi::c_void, value: *mut core::ffi::c_void) -> HRESULT;
+        pub fn SetPropertyValue(&self, device_id: PCWSTR, key: *const core::ffi::c_void, value: *mut core::ffi::c_void) -> HRESULT;
+        pub fn SetDefaultEndpoint(&self, device_id: PCWSTR, role: ERole) -> HRESULT;
+        pub fn SetEndpointVisibility(&self, device_id: PCWSTR, visible: i32) -> HRESULT;
+    }
+}
+use policy_config::IPolicyConfig;
+
+/// The WPods virtual mic's KS filter path, lowercase (the service's USB mic device).
+const OWN_MIC_FILTER: &str = r"\\?\usb#vid_1209&pid_0001";
+
+/// A default-microphone switch to undo on disconnect: the defaults from before it.
+#[derive(Clone, Debug)]
+pub struct MicSwitch {
+    address: u64,
+    /// The endpoint switched to, and its friendly name (for the log).
+    pub target_id: String,
+    pub target_name: String,
+    previous_console: Option<String>,
+    previous_communications: Option<String>,
+}
+
+fn endpoint_id(endpoint: &IMMDevice) -> Option<String> {
+    // SAFETY: COM call on a live endpoint; the ID is freed after copying it.
+    unsafe {
+        let id = endpoint.GetId().ok()?;
+        let text = id.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(id.0.cast()));
+        (!text.is_empty()).then_some(text)
+    }
+}
+
+fn friendly_name(endpoint: &IMMDevice) -> String {
+    // SAFETY: COM calls on a live endpoint; the PROPVARIANT is cleared after reading it.
+    unsafe {
+        let Ok(store) = endpoint.OpenPropertyStore(STGM_READ) else { return String::new() };
+        let Ok(mut value) = store.GetValue(&PKEY_Device_FriendlyName) else { return String::new() };
+        let inner = &value.Anonymous.Anonymous;
+        let name = if inner.vt == VT_LPWSTR { inner.Anonymous.pwszVal.to_string().unwrap_or_default() } else { String::new() };
+        let _ = PropVariantClear(&mut value);
+        name
+    }
+}
+
+/// The endpoint's KS filter (its device interface path, lowercase), or empty when it has none.
+fn filter_of(endpoint: &IMMDevice) -> String {
+    // SAFETY: COM calls on live objects; the connected-to ID is freed after copying it.
+    unsafe {
+        let Ok(topology) = endpoint.Activate::<IDeviceTopology>(CLSCTX_ALL, None) else { return String::new() };
+        let Ok(connector) = topology.GetConnector(0) else { return String::new() };
+        let Ok(id) = connector.GetDeviceIdConnectedTo() else { return String::new() };
+        let filter = id.to_string().unwrap_or_default().to_ascii_lowercase();
+        CoTaskMemFree(Some(id.0.cast()));
+        filter
+    }
+}
+
+/// The active capture endpoints as (id, name, is the virtual mic, is the pair's Hands-Free mic).
+fn capture_endpoints(devices: &IMMDeviceEnumerator, address: u64) -> Vec<(String, String, bool, bool)> {
+    let container = bluetooth::container_id(address);
+    let mut found = Vec::new();
+    // SAFETY: COM calls on live objects.
+    unsafe {
+        let Ok(endpoints) = devices.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return found };
+        for i in 0..endpoints.GetCount().unwrap_or(0) {
+            let Ok(endpoint) = endpoints.Item(i) else { continue };
+            let Some(id) = endpoint_id(&endpoint) else { continue };
+            let filter = filter_of(&endpoint);
+            let own = filter.contains(OWN_MIC_FILTER);
+            let hands_free = container.is_some_and(|c| container_of(&endpoint).is_some_and(|e| same(&e, &c)))
+                && filter.contains(r"\\?\bthhfenum");
+            found.push((id, friendly_name(&endpoint), own, hands_free));
+        }
+    }
+    found
+}
+
+fn default_capture_id(devices: &IMMDeviceEnumerator, role: ERole) -> Option<String> {
+    // SAFETY: COM call on a live enumerator.
+    unsafe { devices.GetDefaultAudioEndpoint(eCapture, role).ok().and_then(|e| endpoint_id(&e)) }
+}
+
+fn set_default_endpoint(id: &str, role: ERole) -> io::Result<()> {
+    com::ensure_mta().map_err(other)?;
+    let wide_id = wide(id);
+    // SAFETY: plain activation of the policy config client; the ID is NUL-terminated and
+    // outlives the call.
+    unsafe {
+        let policy: IPolicyConfig = CoCreateInstance(&POLICY_CONFIG_CLIENT, None, CLSCTX_ALL).map_err(other)?;
+        policy.SetDefaultEndpoint(PCWSTR(wide_id.as_ptr()), role).ok().map_err(other)
+    }
+}
+
+/// Makes the pair's microphone Windows' default recording and communications device, remembering
+/// the defaults from before. `prefer_virtual`: the mic comes through wair-pods (stereo stream or
+/// HD voice), so the virtual mic is the pair's mic; else its Hands-Free mic is. The other is the
+/// fallback either way. The endpoint can take a moment to appear after the link comes up, so
+/// this polls for a few seconds; `Ok(None)` when no matching endpoint shows up (nothing changed).
+pub fn switch_default_mic(address: u64, prefer_virtual: bool) -> io::Result<Option<MicSwitch>> {
+    let devices = enumerator().map_err(other)?;
+    let mut target = None;
+    for attempt in 0..12 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let endpoints = capture_endpoints(&devices, address);
+        let pick = |own: bool| endpoints.iter().find(|(_, _, o, h)| if own { *o } else { *h }).cloned();
+        target = pick(prefer_virtual).or_else(|| pick(!prefer_virtual));
+        if target.is_some() {
+            break;
+        }
+    }
+    let Some((target_id, target_name, _, _)) = target else {
+        log::warn!("mic switch: no microphone endpoint for the pair, default left alone");
+        return Ok(None);
+    };
+    let switch = MicSwitch {
+        address,
+        previous_console: default_capture_id(&devices, eConsole),
+        previous_communications: default_capture_id(&devices, eCommunications),
+        target_id,
+        target_name,
+    };
+    set_default_endpoint(&switch.target_id, eConsole)?;
+    set_default_endpoint(&switch.target_id, eCommunications)?;
+    log::info!("mic switch: default microphone is now {} ({})", switch.target_name, switch.target_id);
+    Ok(Some(switch))
+}
+
+/// Undoes [`switch_default_mic`]: back to the defaults from before it, or to another active
+/// microphone (not the pair's, not the virtual mic) when those are gone.
+pub fn restore_default_mic(switch: &MicSwitch) -> io::Result<()> {
+    let devices = enumerator().map_err(other)?;
+    let endpoints = capture_endpoints(&devices, switch.address);
+    let usable = |id: &str| endpoints.iter().any(|(e, _, _, _)| e == id);
+    let fallback = endpoints
+        .iter()
+        .find(|(id, _, own, hands_free)| id != &switch.target_id && !own && !hands_free)
+        .map(|(id, name, _, _)| (id.clone(), name.clone()));
+    for (role, previous) in [(eConsole, &switch.previous_console), (eCommunications, &switch.previous_communications)] {
+        let restore = previous
+            .as_deref()
+            .filter(|id| *id != switch.target_id && usable(id))
+            .map(str::to_string)
+            .or_else(|| fallback.as_ref().map(|(id, _)| id.clone()));
+        match restore {
+            Some(id) => {
+                set_default_endpoint(&id, role)?;
+                log::info!("mic switch: default microphone restored to {id}");
+            }
+            None => log::warn!("mic switch: no other microphone to restore to, default left as is"),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

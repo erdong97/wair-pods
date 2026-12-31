@@ -293,6 +293,8 @@
     "windows.handsFreeNoStereoMic": "These AirPods can't send the microphone in stereo. With Hands-Free mode off, they have no microphone.",
     "windows.hdVoice": "HD voice (experimental)",
     "windows.hdVoiceDesc": "Clearer mic, with mic modes. Sound turns mono while the mic is on.",
+    "windows.autoSwitchMic": "Switch microphone automatically",
+    "windows.autoSwitchMicDesc": "While connected, the AirPods mic becomes the default recording device; on disconnect the previous microphone is restored.",
     "windows.latency": "Low audio latency",
     "windows.latencyDesc": "Sounds play right away.",
     "windows.latencyNote": "The sound stream stays on, so your AirPods may use more battery.",

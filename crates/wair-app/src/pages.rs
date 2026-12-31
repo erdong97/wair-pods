@@ -726,6 +726,15 @@ pub fn windows(pair: Option<&Pair>, prefs: &Prefs, service: &ServiceView, p: &Pa
                 c.set_hd_voice(a, on);
             }));
         }
+        rows.push(host_switch(
+            d,
+            "auto-switch-mic",
+            "windows.autoSwitchMic",
+            "windows.autoSwitchMicDesc",
+            d.auto_switch_mic,
+            |p, on| p.auto_switch_mic = on,
+            |c, a, on| c.set_auto_switch_mic(a, on),
+        ));
         out.extend(group("pair-settings", None, rows, p).map(|g| {
             col().key("pair-group").w_full().gap(8.0).child(label(&d.name, 13.0, 600.0, ui::ink().alpha(0.6)).px(6.0)).child(g)
         }));

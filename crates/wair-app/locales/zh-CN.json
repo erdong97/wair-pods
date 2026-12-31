@@ -293,6 +293,8 @@
     "windows.handsFreeNoStereoMic": "这副 AirPods 无法以立体声传输麦克风。停用免提模式后，它们将没有麦克风。",
     "windows.hdVoice": "HD 语音（实验性）",
     "windows.hdVoiceDesc": "麦克风更清晰，支持麦克风模式。麦克风开启时，声音会变为单声道。",
+    "windows.autoSwitchMic": "麦克风自动切换",
+    "windows.autoSwitchMicDesc": "连接时把 AirPods 麦克风设为系统默认录音设备，断开后自动切回原来的麦克风。",
     "windows.latency": "低音频延迟",
     "windows.latencyDesc": "声音即刻播放。",
     "windows.latencyNote": "声音通道会一直开着，因此 AirPods 可能更耗电。",

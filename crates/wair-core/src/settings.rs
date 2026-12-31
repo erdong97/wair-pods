@@ -95,6 +95,9 @@ pub struct HostSettings {
     pub duck_percent: i32,
     /// HD voice (experimental): the app runs Hands-Free with the pair instead of Windows.
     pub hd_voice: bool,
+    /// The pair's mic becomes Windows' default recording device while it is connected, and the
+    /// previous default is restored when it disconnects. Ours only; on unless turned off.
+    pub auto_switch_mic: bool,
 }
 
 pub const DEFAULT_DUCK_PERCENT: i32 = 40;
@@ -110,6 +113,7 @@ impl Default for HostSettings {
             mic_mode: MicMode::Standard,
             duck_percent: DEFAULT_DUCK_PERCENT,
             hd_voice: false,
+            auto_switch_mic: true,
         }
     }
 }
@@ -595,6 +599,7 @@ impl Reader {
             mic_mode,
             duck_percent: duck,
             hd_voice: self.bool(o, "hdVoice", d.hd_voice, at),
+            auto_switch_mic: self.bool(o, "autoSwitchMic", d.auto_switch_mic, at),
         })
     }
 
@@ -940,6 +945,7 @@ fn host_json(h: &HostSettings) -> Value {
         ("micMode".into(), h.mic_mode.name().into()),
         ("duckPercent".into(), h.duck_percent.into()),
         ("hdVoice".into(), h.hd_voice.into()),
+        ("autoSwitchMic".into(), h.auto_switch_mic.into()),
     ]))
 }
 

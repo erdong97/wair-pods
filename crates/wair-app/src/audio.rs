@@ -49,6 +49,8 @@ enum Feed {
     MicProblem,
     /// A toast the pipeline asked for from under its lock.
     Toast(Toast, u64),
+    /// A pair's host settings changed: the mic auto-switch follows its switch at once.
+    HostSettings(u64, HostSettings),
     Stop,
 }
 
@@ -245,6 +247,7 @@ impl Media {
     /// A pair's host settings changed (`SettingsStore.HostSettingsChanged`): on the caller's
     /// thread, so a refused keep-alive shows in [`Media::keep_alive_failures`] on return.
     pub fn host_settings_changed(&self, address: u64, settings: &HostSettings) {
+        self.post(Feed::HostSettings(address, settings.clone()));
         self.mic.host_settings_changed(address, settings);
         self.keep_alive.host_settings_changed(address, settings);
         self.ducker.host_settings_changed(address, settings);
@@ -276,19 +279,22 @@ impl Media {
         let mut fed: Option<u64> = None;
         // Limited mode's pair, fed to the mixer and the keep-alive only.
         let mut linked: Option<u64> = None;
+        // The default-microphone switch in force, and the pair it was made for.
+        let mut mic_switch: Option<(u64, wair_win::audio::MicSwitch)> = None;
         while let Ok(f) = rx.recv() {
             match f {
-                Feed::Attached(a) => self.feed_attached(a, &mut fed),
+                Feed::Attached(a) => self.feed_attached(a, &mut fed, &mut mic_switch),
                 Feed::Resync => {
                     let attached = backend::get().and_then(|c| c.session()).map(|s| s.address());
                     if let Some(a) = attached.filter(|&a| fed != Some(a)) {
-                        self.feed_attached(a, &mut fed);
+                        self.feed_attached(a, &mut fed, &mut mic_switch);
                     }
                 }
                 Feed::Detached(a) => {
                     if fed == Some(a) {
                         fed = None;
                     }
+                    restore_mic(&mut mic_switch, a);
                     // Waits for the mic thread to reset, so the next attach starts clean.
                     self.mic.detached(a);
                     self.mixer.detached(a);
@@ -319,10 +325,16 @@ impl Media {
                     if let Some(old) = linked.take() {
                         self.mixer.detached(old);
                         self.keep_alive.detached(old);
+                        restore_mic(&mut mic_switch, old);
                     }
                     if let (Some(a), Some(core)) = (a, backend::get()) {
                         self.mixer.attached(a);
-                        self.keep_alive.attached(a, &core.profile().host_settings(a));
+                        let host = core.profile().host_settings(a);
+                        self.keep_alive.attached(a, &host);
+                        // Limited mode has no mic through wair-pods: the Hands-Free mic is it.
+                        if host.auto_switch_mic {
+                            switch_mic(&mut mic_switch, a, false);
+                        }
                         linked = Some(a);
                     }
                 }
@@ -338,12 +350,36 @@ impl Media {
                         core.toast_for(t, address);
                     }
                 }
-                Feed::Stop => return,
+                Feed::HostSettings(a, host) => {
+                    if fed == Some(a) || linked == Some(a) {
+                        if host.auto_switch_mic && mic_switch.as_ref().is_none_or(|(p, _)| *p != a) {
+                            let prefer_virtual = fed == Some(a)
+                                && backend::get()
+                                    .and_then(|c| c.session())
+                                    .filter(|s| s.address() == a)
+                                    .is_some_and(|s| {
+                                        host.hd_voice
+                                            || wair_core::models::has_stereo_mic(s.state().model_number.as_deref())
+                                    });
+                            switch_mic(&mut mic_switch, a, prefer_virtual);
+                        } else if !host.auto_switch_mic {
+                            restore_mic(&mut mic_switch, a);
+                        }
+                    }
+                }
+                Feed::Stop => {
+                    if let Some((_, switch)) = mic_switch.take() {
+                        if let Err(e) = wair_win::audio::restore_default_mic(&switch) {
+                            log::warn!("mic switch: restore on exit failed: {e}");
+                        }
+                    }
+                    return;
+                }
             }
         }
     }
 
-    fn feed_attached(&self, address: u64, fed: &mut Option<u64>) {
+    fn feed_attached(&self, address: u64, fed: &mut Option<u64>, mic_switch: &mut Option<(u64, wair_win::audio::MicSwitch)>) {
         let Some(core) = backend::get() else { return };
         // Gone again already: its Detached follows.
         let Some(session) = core.session().filter(|s| s.address() == address) else { return };
@@ -355,6 +391,34 @@ impl Media {
         self.ear_pause.attached(address, &state);
         self.ducker.attached(address, &host);
         self.keep_alive.attached(address, &host);
+        if host.auto_switch_mic {
+            // The mic through wair-pods (stereo stream or HD voice) is the virtual mic;
+            // otherwise the pair's Hands-Free mic is its microphone.
+            let stereo = wair_core::models::has_stereo_mic(state.model_number.as_deref());
+            switch_mic(mic_switch, address, stereo || host.hd_voice);
+        }
+    }
+}
+
+/// Makes the pair's mic the default recording device, undoing any switch already in force.
+fn switch_mic(mic_switch: &mut Option<(u64, wair_win::audio::MicSwitch)>, address: u64, prefer_virtual: bool) {
+    if let Some((old, _)) = mic_switch.as_ref() {
+        restore_mic(mic_switch, *old);
+    }
+    match wair_win::audio::switch_default_mic(address, prefer_virtual) {
+        Ok(Some(switch)) => *mic_switch = Some((address, switch)),
+        Ok(None) => {}
+        Err(e) => log::warn!("mic switch: {e}"),
+    }
+}
+
+/// Restores the default recording device from before the switch made for `address`.
+fn restore_mic(mic_switch: &mut Option<(u64, wair_win::audio::MicSwitch)>, address: u64) {
+    if mic_switch.as_ref().is_some_and(|(a, _)| *a == address) {
+        let (_, switch) = mic_switch.take().unwrap();
+        if let Err(e) = wair_win::audio::restore_default_mic(&switch) {
+            log::warn!("mic switch: restore failed: {e}");
+        }
     }
 }
 

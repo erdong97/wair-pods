@@ -69,6 +69,9 @@ pub struct Pair {
     pub mic_mode: MicMode,
     /// `HostSettings.hd_voice`, as saved; it applies only to a pair without the stereo mic.
     pub hd_voice: bool,
+    /// `HostSettings.auto_switch_mic`: the pair's mic is the default recording device while
+    /// it is connected.
+    pub auto_switch_mic: bool,
 }
 
 impl Pair {
@@ -701,6 +704,7 @@ impl Core {
                     low_latency_mic: host.low_latency_mic,
                     mic_mode: host.mic_mode,
                     hd_voice: host.hd_voice,
+                    auto_switch_mic: host.auto_switch_mic,
                 }
             })
             .collect();
@@ -1067,6 +1071,10 @@ impl Core {
 
     /// HD voice for a pair without the stereo mic: the service runs Hands-Free with it.
     pub fn set_hd_voice(self: &Arc<Self>, address: u64, on: bool) { self.set_host("hd-voice", address, move |h| h.hd_voice = on); }
+
+    pub fn set_auto_switch_mic(self: &Arc<Self>, address: u64, on: bool) {
+        self.set_host("auto-switch-mic", address, move |h| h.auto_switch_mic = on);
+    }
 
     /// Saves the mic config and hands it to the pipeline (`SaveMicConfig`); a failed save keeps
     /// it for this run.
