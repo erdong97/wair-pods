@@ -1,4 +1,4 @@
-; wair-pods installer (Inno Setup 6). Built by ..\build.ps1, which passes /DAppVersion.
+﻿; wair-pods installer (Inno Setup 6). Built by ..\build.ps1, which passes /DAppVersion.
 #ifndef AppVersion
   #error AppVersion is not defined: build with build.ps1
 #endif
@@ -15,7 +15,6 @@ AppPublisherURL=https://github.com/Yurcek/wair-pods
 AppSupportURL=https://github.com/Yurcek/wair-pods/issues
 AppUpdatesURL=https://github.com/Yurcek/wair-pods/releases
 AppCopyright=Copyright (C) 2026 fpndev (rimjoeh) <rimjoeh@gmail.com>; modifications (C) 2026 Yurcek
-LicenseFile=TERMS.rtf
 VersionInfoVersion={#AppVersion}
 UninstallDisplayName=wair-pods
 UninstallDisplayIcon={app}\wair-pods.exe
@@ -41,10 +40,132 @@ SetupLogging=yes
 OutputDir=..\dist
 OutputBaseFilename=wair-pods-Setup
 
+[Languages]
+Name: "zh"; MessagesFile: "ChineseSimplified.isl"; LicenseFile: "TERMS.zh-CN.rtf"
+Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "TERMS.rtf"
+
+[CustomMessages]
+zh.TaskStartup=登录时启动 wair-pods
+en.TaskStartup=Start wair-pods when I sign in
+zh.TaskAutoUpdate=自动保持 wair-pods 为最新版本
+en.TaskAutoUpdate=Keep wair-pods up to date automatically
+zh.WhoSetup=安装程序
+en.WhoSetup=Setup
+zh.WhoUninstall=卸载程序
+en.WhoUninstall=Uninstall
+zh.BitLockerManual=如需自行挂起 BitLocker（或设备加密），请以管理员身份打开 Windows PowerShell 或终端并运行：
+en.BitLockerManual=To suspend BitLocker (or Device encryption) yourself, open Windows PowerShell or Terminal as administrator and run:
+zh.BitLockerKeepKey=请妥善保管你的 BitLocker 恢复密钥：https://aka.ms/myrecoverykey
+en.BitLockerKeepKey=Keep your BitLocker recovery key at hand: https://aka.ms/myrecoverykey
+zh.TestModeManualHead=如需自行关闭测试模式：
+en.TestModeManualHead=To turn Test Mode off yourself:
+zh.TestModeManualTail=然后运行：bcdedit /set testsigning off
+en.TestModeManualTail=Then run: bcdedit /set testsigning off
+zh.ThenRestart=然后重启 Windows。
+en.ThenRestart=Then restart Windows.
+zh.TestModeLeftConverting=Windows 测试模式已保持开启：BitLocker（或设备加密）仍在加密或解密驱动器 %1。请等它完成。
+en.TestModeLeftConverting=Windows Test Mode was left on: BitLocker (or Device encryption) is still encrypting or decrypting drive %1. Wait until it finishes.
+zh.TestModeLeftUnconfirmed=Windows 测试模式已保持开启：%1 无法确认驱动器 %2 上的 BitLocker（或设备加密）已关闭或挂起。在 BitLocker 保护驱动器时关闭测试模式，会使 Windows 要求输入 BitLocker 恢复密钥。
+en.TestModeLeftUnconfirmed=Windows Test Mode was left on: %1 could not confirm that BitLocker (or Device encryption) is off or suspended on drive %2. Turning Test Mode off while BitLocker protects the drive makes Windows ask for the BitLocker recovery key.
+zh.TestModeOffOnRestart=重启 Windows 后，Windows 测试模式将关闭。
+en.TestModeOffOnRestart=Windows Test Mode turns off when you restart Windows.
+zh.BitLockerSuspended2= BitLocker 已为接下来 2 次重启挂起，请尽快重启。如果在其中一次重启时重新开启安全启动，Windows 不会要求输入 BitLocker 恢复密钥。
+en.BitLockerSuspended2= BitLocker is suspended for the next 2 restarts, so restart soon. If you turn Secure Boot back on during one of them, Windows does not ask for the BitLocker recovery key.
+zh.SecureBootLater=如果以后重新开启安全启动，请先挂起 BitLocker，否则 Windows 可能要求输入 BitLocker 恢复密钥。
+en.SecureBootLater=If you turn Secure Boot back on later, suspend BitLocker first, or Windows may ask for the BitLocker recovery key.
+zh.TestModeOffFailed=%1 无法关闭 Windows 测试模式。
+en.TestModeOffFailed=%1 could not turn Windows Test Mode off.
+zh.PreparingBluetooth=正在准备蓝牙...
+en.PreparingBluetooth=Preparing Bluetooth...
+zh.UsbipInstallFailed=安装程序无法安装 wair-pods 蓝牙功能所需的组件（usbip-win2）：%1 未安装任何内容。
+en.UsbipInstallFailed=Setup could not install a part wair-pods needs for Bluetooth (usbip-win2): %1 Nothing was installed.
+zh.UsbipInstallFailedCode=安装程序无法安装 wair-pods 蓝牙功能所需的组件（usbip-win2，错误 %1）。未安装任何内容。
+en.UsbipInstallFailedCode=Setup could not install a part wair-pods needs for Bluetooth (usbip-win2, error %1). Nothing was installed.
+zh.FirmwareRestartAsk=现在重启进入电脑的固件设置吗？
+en.FirmwareRestartAsk=Restart into your PC's firmware settings now?
+zh.FirmwareRestartBody=请先保存你的工作。安装程序将关闭且不更新 wair-pods；Windows 启动后请重新运行它。
+en.FirmwareRestartBody=Save your work first. Setup closes without updating wair-pods; run it again after Windows starts.
+zh.FirmwareTestModeFirst= 安装程序会在重启前关闭测试模式。
+en.FirmwareTestModeFirst= Setup turns Test Mode off before the restart.
+zh.FirmwareSuspendFirst= 安装程序会为这次重启挂起 BitLocker，但请妥善保管你的 BitLocker 恢复密钥。
+en.FirmwareSuspendFirst= Setup suspends BitLocker for the restart, but keep your BitLocker recovery key at hand.
+zh.FirmwareNoRestart=安装程序未重启：它无法确认驱动器 %1 上的 BitLocker（或设备加密）已关闭或挂起。在 BitLocker 保护驱动器时重新开启安全启动，会使 Windows 要求输入 BitLocker 恢复密钥。
+en.FirmwareNoRestart=Setup did not restart: it could not confirm that BitLocker (or Device encryption) is off or suspended on drive %1. Turning Secure Boot back on while BitLocker protects the drive makes Windows ask for the BitLocker recovery key.
+zh.FirmwareRestartFailed=安装程序无法重启进入固件设置（错误 %1）。你的电脑可能不支持此功能。
+en.FirmwareRestartFailed=Setup could not restart into the firmware settings (error %1). Your PC may not support it.
+zh.LeavePageTitle=退出测试模式
+en.LeavePageTitle=Leave Test Mode
+zh.LeavePageDesc=Windows 测试模式已开启。此版本的 wair-pods 不再需要它。
+en.LeavePageDesc=Windows Test Mode is on. This version of wair-pods no longer needs it.
+zh.LeavePageText=旧版 WPods 需要 Windows 测试模式。如果勾选此框，安装程序会在安装 wair-pods 后关闭它；重启 Windows 后生效。如果其他软件需要它，请保持开启。
+en.LeavePageText=Older versions of WPods needed Windows Test Mode. If you tick the box, Setup turns it off after it installs wair-pods; it takes effect when you restart Windows. Leave it on if other software you use needs it.
+zh.LeavePageBox=关闭 Windows 测试模式
+en.LeavePageBox=Turn Windows Test Mode off
+zh.SecureBootText=安全启动也已关闭。安装程序无法重新开启它，但你可以（如果你的电脑支持）：
+en.SecureBootText=Secure Boot is off too. Setup cannot turn it back on, but you can (if your PC supports it):
+zh.SecureBootStep1=1. 点击下方按钮重启进入电脑的固件设置（必须先关闭测试模式）。
+en.SecureBootStep1=1. Click the button below to restart into your PC's firmware settings (Test Mode must be off first).
+zh.SecureBootStep2=2. 找到安全启动（通常在 Boot 或 Security 下）并将其设为 Enabled。
+en.SecureBootStep2=2. Find Secure Boot (often under Boot or Security) and set it to Enabled.
+zh.SecureBootStep3=3. 保存并退出。
+en.SecureBootStep3=3. Save and exit.
+zh.FirmwareButton=重启进入固件设置...
+en.FirmwareButton=Restart into firmware settings...
+zh.RecoveryKeyBox=我有 BitLocker 恢复密钥，或 BitLocker 已关闭
+en.RecoveryKeyBox=I have my BitLocker recovery key or BitLocker is off
+zh.BitLockerOnDrive=驱动器 %1 的 BitLocker 已开启。
+en.BitLockerOnDrive=BitLocker is on for drive %1.
+zh.BitLockerUnconfirmedDrive=安装程序无法确认驱动器 %1 的 BitLocker 已关闭。
+en.BitLockerUnconfirmedDrive=Setup could not confirm that BitLocker is off for drive %1.
+zh.BitLockerWarning= 关闭测试模式和重新开启安全启动都会改变 BitLocker 在 Windows 启动时的检查内容。Windows 随后可能在下次启动时要求输入 48 位 BitLocker 恢复密钥。
+en.BitLockerWarning= Turning Test Mode off and turning Secure Boot back on both change what BitLocker checks when Windows starts. Windows may then ask for your 48-digit BitLocker recovery key at the next start.
+zh.BitLockerGetKey=继续之前，请先从 https://aka.ms/myrecoverykey 获取它（或你的打印件、U 盘密钥）。安装程序会在更改任何内容之前挂起 BitLocker，但请妥善保管密钥。
+en.BitLockerGetKey=Get it now from https://aka.ms/myrecoverykey (or your printout or USB key) before you continue. Setup suspends BitLocker before it changes anything, but keep the key at hand.
+zh.BluetoothTitle=蓝牙
+en.BluetoothTitle=Bluetooth
+zh.BluetoothDesc=你的蓝牙会发生什么变化。
+en.BluetoothDesc=What happens to your Bluetooth.
+zh.BluetoothBody1=wair-pods 通过你电脑的蓝牙工作。你的其他蓝牙设备（耳机、音箱、鼠标、键盘、手柄）会像以前一样继续工作，无需重新配对。
+en.BluetoothBody1=wair-pods works through your PC's Bluetooth. Your other Bluetooth devices (headphones, speakers, mice, keyboards, controllers) keep working as before, and you don't need to pair them again.
+zh.BluetoothBody2=安装程序运行期间，蓝牙会短暂关闭，你的 USB 设备（包括键盘和鼠标）可能会短暂断开。如果安装程序要求你重启 Windows，蓝牙会在重启后恢复。
+en.BluetoothBody2=While Setup runs, Bluetooth turns off for a short while, and your USB devices (including keyboard and mouse) may disconnect for a moment. If Setup asks you to restart Windows, Bluetooth comes back after the restart.
+zh.BluetoothBody3=如果出现问题，或卸载 wair-pods 时，你的蓝牙会恢复到之前的状态。
+en.BluetoothBody3=If something goes wrong, or when you uninstall wair-pods, your Bluetooth goes back to how it was before.
+zh.BluetoothWarning=警告：你电脑的蓝牙适配器不是通过 USB 连接的，wair-pods 无法与它配合工作（错误 B3）。USB 蓝牙适配器（例如小型 USB 蓝牙接收器）可以工作。
+en.BluetoothWarning=Warning: your PC's Bluetooth adapter isn't connected over USB, so wair-pods can't work with it (error B3). A USB Bluetooth adapter, such as a small USB dongle, works.
+zh.RemovingOldDrivers=正在移除旧版 WPods 使用的驱动程序...
+en.RemovingOldDrivers=Removing the drivers older versions of WPods used...
+zh.RemoveOldDriversStartFailed=安装程序无法开始移除旧版 WPods 使用的驱动程序：%1
+en.RemoveOldDriversStartFailed=Setup could not start removing the drivers older versions of WPods used: %1
+zh.RunSetupAgain=请重新运行安装程序重试。
+en.RunSetupAgain=Run Setup again to retry.
+zh.RemoveOldDriversFailed=安装程序无法移除旧版 WPods 使用的全部驱动程序（错误 %1）。请重新运行安装程序重试。详情见安装日志：
+en.RemoveOldDriversFailed=Setup could not remove all the drivers older versions of WPods used (error %1). Run Setup again to retry. Details are in the setup log:
+zh.SettingUpAdapter=正在设置蓝牙适配器...
+en.SettingUpAdapter=Setting up the Bluetooth adapter...
+zh.ServiceStartFailed=wair-pods 已安装，但安装程序无法开始设置其后台服务：%1
+en.ServiceStartFailed=wair-pods was installed, but Setup could not start setting up its background service: %1
+zh.ServiceSetupFailed=wair-pods 已安装，但其后台服务无法完成设置（错误 %1）。在此之前 wair-pods 无法连接你的 AirPods。
+en.ServiceSetupFailed=wair-pods was installed, but its background service could not be set up (error %1). wair-pods cannot connect to your AirPods until it is.
+zh.TurningTestModeOff=正在关闭 Windows 测试模式...
+en.TurningTestModeOff=Turning Windows Test Mode off...
+zh.AdapterBackMissing=卸载程序无法把你的蓝牙适配器交还给 Windows：缺少一个 wair-pods 文件。它保留了 usbip-win2。请重新安装 wair-pods，然后再卸载它。
+en.AdapterBackMissing=Uninstall could not give your Bluetooth adapter back to Windows: a wair-pods file is missing. It kept usbip-win2. Install wair-pods again, then uninstall it.
+zh.ServiceRemoveFailedAdapterBack=卸载程序无法移除 wair-pods 后台服务（错误 %1），但已把你的蓝牙适配器交还给 Windows。
+en.ServiceRemoveFailedAdapterBack=Uninstall could not remove the wair-pods background service (error %1), but it gave your Bluetooth adapter back to Windows.
+zh.AdapterBackFailed=卸载程序无法把你的蓝牙适配器交还给 Windows（错误 %1），因此保留了 usbip-win2。如果重启 Windows 后蓝牙仍无法工作，请重新安装 wair-pods。
+en.AdapterBackFailed=Uninstall could not give your Bluetooth adapter back to Windows (error %1), so it kept usbip-win2. If Bluetooth does not work after you restart Windows, install wair-pods again.
+zh.UsbipRemoveFailed=卸载程序无法移除 usbip-win2（错误 %1）。你可以在 Windows 设置的「应用」中自行移除它。
+en.UsbipRemoveFailed=Uninstall could not remove usbip-win2 (error %1). You can remove it yourself in Windows Settings, Apps.
+zh.RemoveSettingsAsk=同时移除你的 wair-pods 设置吗？
+en.RemoveSettingsAsk=Also remove your wair-pods settings?
+zh.TestModeOffAsk=同时关闭 Windows 测试模式吗？这将在重启 Windows 后生效。
+en.TestModeOffAsk=Turn Windows Test Mode off as well? This takes effect after you restart Windows.
+
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: startup; Description: "Start wair-pods when I sign in"; Check: IsFirstInstall
-Name: autoupdate; Description: "Keep wair-pods up to date automatically"
+Name: startup; Description: "{cm:TaskStartup}"; Check: IsFirstInstall
+Name: autoupdate; Description: "{cm:TaskAutoUpdate}"
 
 [InstallDelete]
 ; Service files the previous update moved aside while the service used them (see MoveServiceFilesAside).
@@ -218,13 +339,19 @@ begin
   Result := '''' + Result + '''';
 end;
 
+// A [CustomMessages] entry in the selected language.
+function Msg(const Name: String): String;
+begin
+  Result := ExpandConstant('{cm:' + Name + '}');
+end;
+
 // 'Setup' or 'Uninstall', for messages shared by both.
 function Who: String;
 begin
   if IsUninstaller then
-    Result := 'Uninstall'
+    Result := Msg('WhoUninstall')
   else
-    Result := 'Setup';
+    Result := Msg('WhoSetup');
 end;
 
 function WPodsFlag(const Name: String): Boolean;
@@ -335,10 +462,9 @@ end;
 // How to suspend BitLocker for RebootCount restarts by hand, for every case Setup cannot do it safely itself.
 function BitLockerManualSteps(const RebootCount: Integer): String;
 begin
-  Result := 'To suspend BitLocker (or Device encryption) yourself, open Windows PowerShell or Terminal as ' +
-    'administrator and run:' + #13#10 +
+  Result := Msg('BitLockerManual') + #13#10 +
     'manage-bde -protectors -disable ' + ExpandConstant('{sd}') + ' -RebootCount ' + IntToStr(RebootCount) + #13#10#13#10 +
-    'Keep your BitLocker recovery key at hand: https://aka.ms/myrecoverykey';
+    Msg('BitLockerKeepKey');
 end;
 
 // Boot configuration, not the running state: {current} has testsigning set. A failed read counts as not set.
@@ -359,22 +485,19 @@ end;
 function TurnTestSigningOff(const ShowDone: Boolean): Boolean;
 var
   Code: Integer;
-  Manual, Msg: String;
+  Manual, Text: String;
 begin
   Result := False;
-  Manual := 'To turn Test Mode off yourself:' + #13#10#13#10 + BitLockerManualSteps(2) + #13#10#13#10 +
-    'Then run: bcdedit /set testsigning off' + #13#10 + 'Then restart Windows.';
+  Manual := Msg('TestModeManualHead') + #13#10#13#10 + BitLockerManualSteps(2) + #13#10#13#10 +
+    Msg('TestModeManualTail') + #13#10 + Msg('ThenRestart');
   Code := SuspendBitLocker(2);
   if Code = BitLockerConverting then begin
-    SuppressibleMsgBox('Windows Test Mode was left on: BitLocker (or Device encryption) is still encrypting or ' +
-      'decrypting drive ' + ExpandConstant('{sd}') + '. Wait until it finishes.' + #13#10#13#10 + Manual,
+    SuppressibleMsgBox(FmtMessage(Msg('TestModeLeftConverting'), [ExpandConstant('{sd}')]) + #13#10#13#10 + Manual,
       mbError, MB_OK, IDOK);
     Exit;
   end;
   if not BitLockerSafe(Code) then begin
-    SuppressibleMsgBox('Windows Test Mode was left on: ' + Who + ' could not confirm that BitLocker (or Device ' +
-      'encryption) is off or suspended on drive ' + ExpandConstant('{sd}') + '. Turning Test Mode off while ' +
-      'BitLocker protects the drive makes Windows ask for the BitLocker recovery key.' + #13#10#13#10 + Manual,
+    SuppressibleMsgBox(FmtMessage(Msg('TestModeLeftUnconfirmed'), [Who, ExpandConstant('{sd}')]) + #13#10#13#10 + Manual,
       mbError, MB_OK, IDOK);
     Exit;
   end;
@@ -387,19 +510,17 @@ begin
     Result := True;
     Log('Windows test signing turned off; it takes effect after a restart.');
     if ShowDone then begin
-      Msg := 'Windows Test Mode turns off when you restart Windows.';
+      Text := Msg('TestModeOffOnRestart');
       if BitLockerSuspendedByRun then
-        Msg := Msg + ' BitLocker is suspended for the next 2 restarts, so restart soon. If you turn Secure Boot ' +
-          'back on during one of them, Windows does not ask for the BitLocker recovery key.';
-      SuppressibleMsgBox(Msg + #13#10#13#10 +
-        'If you turn Secure Boot back on later, suspend BitLocker first, or Windows may ask for the BitLocker ' +
-        'recovery key.' + #13#10#13#10 + BitLockerManualSteps(1), mbInformation, MB_OK, IDOK);
+        Text := Text + Msg('BitLockerSuspended2');
+      SuppressibleMsgBox(Text + #13#10#13#10 + Msg('SecureBootLater') + #13#10#13#10 + BitLockerManualSteps(1),
+        mbInformation, MB_OK, IDOK);
     end;
     Exit;
   end;
   // bcdedit failed, so the boot configuration is unchanged: undo this run's suspend.
   ResumeBitLocker;
-  SuppressibleMsgBox(Who + ' could not turn Windows Test Mode off.' + #13#10#13#10 + Manual, mbError, MB_OK, IDOK);
+  SuppressibleMsgBox(FmtMessage(Msg('TestModeOffFailed'), [Who]) + #13#10#13#10 + Manual, mbError, MB_OK, IDOK);
 end;
 
 // TurnTestSigningOff, then the marker goes (it only stays while Test Mode may still be on).
@@ -438,7 +559,7 @@ var
   Lines: TArrayOfString;
 begin
   Result := '';
-  ProgressPage.SetText('Preparing Bluetooth...', '');
+  ProgressPage.SetText(Msg('PreparingBluetooth'), '');
   ProgressPage.Show;
   try
     ExtractTemporaryFile(UsbipSetup);
@@ -446,8 +567,7 @@ begin
     // No desktop shortcut: usbip-win2 is a part of wair-pods, not an app the user opens.
     if not Exec(ExpandConstant('{tmp}\' + UsbipSetup), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MERGETASKS="!desktopicon" ' +
       '/LOG="' + LogFile + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
-      Result := 'Setup could not install a part wair-pods needs for Bluetooth (usbip-win2): ' + SysErrorMessage(Code) +
-        ' Nothing was installed.'
+      Result := FmtMessage(Msg('UsbipInstallFailed'), [SysErrorMessage(Code)]);
     else begin
       Log(Format('usbip-win2 installer exit code: %d', [Code]));
       if UsbipInstalled then begin
@@ -459,8 +579,7 @@ begin
         if LoadStringsFromFile(LogFile, Lines) then
           for I := 0 to GetArrayLength(Lines) - 1 do
             Log('usbip-win2: ' + Lines[I]);
-        Result := Format('Setup could not install a part wair-pods needs for Bluetooth (usbip-win2, error %d). ' +
-          'Nothing was installed.', [Code]);
+        Result := FmtMessage(Msg('UsbipInstallFailedCode'), [IntToStr(Code)]);
       end;
     end;
   finally
@@ -686,31 +805,28 @@ end;
 procedure FirmwareButtonClick(Sender: TObject);
 var
   Code: Integer;
-  Msg: String;
+  Text: String;
 begin
-  Msg := 'Restart into your PC''s firmware settings now?' + #13#10#13#10 + 'Save your work first. Setup closes ' +
-    'without updating wair-pods; run it again after Windows starts.';
+  Text := Msg('FirmwareRestartAsk') + #13#10#13#10 + Msg('FirmwareRestartBody');
   if LeaveTestModeBox.Checked and not TestModeTurnedOff then
-    Msg := Msg + ' Setup turns Test Mode off before the restart.';
+    Text := Text + Msg('FirmwareTestModeFirst');
   if RecoveryKeyBox <> nil then
-    Msg := Msg + ' Setup suspends BitLocker for the restart, but keep your BitLocker recovery key at hand.';
-  if MsgBox(Msg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
+    Text := Text + Msg('FirmwareSuspendFirst');
+  if MsgBox(Text, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
     Exit;
   if LeaveTestModeBox.Checked and not TestModeTurnedOff then begin
     // Suspends BitLocker for 2 restarts itself, and reports its own errors.
     if not LeaveTestMode(False) then
       Exit;
   end else if not BitLockerSafe(SuspendBitLocker(1)) then begin
-    MsgBox('Setup did not restart: it could not confirm that BitLocker (or Device encryption) is off or suspended ' +
-      'on drive ' + ExpandConstant('{sd}') + '. Turning Secure Boot back on while BitLocker protects the drive ' +
-      'makes Windows ask for the BitLocker recovery key.' + #13#10#13#10 + BitLockerManualSteps(1), mbError, MB_OK);
+    MsgBox(FmtMessage(Msg('FirmwareNoRestart'), [ExpandConstant('{sd}')]) + #13#10#13#10 + BitLockerManualSteps(1),
+      mbError, MB_OK);
     Exit;
   end;
   if not Exec(ExpandConstant('{sys}\shutdown.exe'), '/r /fw /t 0', '', SW_HIDE, ewWaitUntilTerminated, Code) or
     (Code <> 0) then begin
     Log(Format('Could not restart into the firmware settings (code %d).', [Code]));
-    MsgBox(Format('Setup could not restart into the firmware settings (error %d). Your PC may not support ' +
-      'it.', [Code]), mbError, MB_OK);
+    MsgBox(FmtMessage(Msg('FirmwareRestartFailed'), [IntToStr(Code)]), mbError, MB_OK);
     Exit;
   end;
   Log('Restarting into the firmware settings.');
@@ -726,36 +842,30 @@ var
   Memo: TNewMemo;
   Top: Integer;
 begin
-  LeavePage := CreateCustomPage(AfterID, 'Leave Test Mode',
-    'Windows Test Mode is on. This version of wair-pods no longer needs it.');
-  Text := AddText(LeavePage, 0, 'Older versions of WPods needed Windows Test Mode. If you tick the box, Setup ' +
-    'turns it off after it installs wair-pods; it takes effect when you restart Windows. Leave it on if other software ' +
-    'you use needs it.');
+  LeavePage := CreateCustomPage(AfterID, Msg('LeavePageTitle'), Msg('LeavePageDesc'));
+  Text := AddText(LeavePage, 0, Msg('LeavePageText'));
   Top := Text.Top + Text.Height + ScaleY(6);
   LeaveTestModeBox := TNewCheckBox.Create(LeavePage);
   LeaveTestModeBox.Parent := LeavePage.Surface;
   LeaveTestModeBox.Top := Top;
   LeaveTestModeBox.Width := LeavePage.SurfaceWidth;
   LeaveTestModeBox.Height := ScaleY(17);
-  LeaveTestModeBox.Caption := 'Turn Windows Test Mode off';
+  LeaveTestModeBox.Caption := Msg('LeavePageBox');
   // Checked only when WPods turned it on: otherwise the user (or other software) did.
   LeaveTestModeBox.Checked := TestSigningByWPods;
   LeaveTestModeBox.OnClick := @UpdateLeavePage;
   Top := Top + LeaveTestModeBox.Height + ScaleY(12);
 
   if not SecureBootOn then begin
-    Text := AddText(LeavePage, Top, 'Secure Boot is off too. Setup cannot turn it back on, but you can ' +
-      '(if your PC supports it):' + #13#10 +
-      '1. Click the button below to restart into your PC''s firmware settings (Test Mode must be off first).' + #13#10 +
-      '2. Find Secure Boot (often under Boot or Security) and set it to Enabled.' + #13#10 +
-      '3. Save and exit.');
+    Text := AddText(LeavePage, Top, Msg('SecureBootText') + #13#10 + Msg('SecureBootStep1') + #13#10 +
+      Msg('SecureBootStep2') + #13#10 + Msg('SecureBootStep3'));
     Top := Text.Top + Text.Height + ScaleY(6);
     FirmwareButton := TNewButton.Create(LeavePage);
     FirmwareButton.Parent := LeavePage.Surface;
     FirmwareButton.Top := Top;
     FirmwareButton.Width := ScaleX(220);
     FirmwareButton.Height := WizardForm.NextButton.Height;
-    FirmwareButton.Caption := 'Restart into firmware settings...';
+    FirmwareButton.Caption := Msg('FirmwareButton');
     FirmwareButton.OnClick := @FirmwareButtonClick;
     Top := Top + FirmwareButton.Height + ScaleY(12);
   end;
@@ -766,7 +876,7 @@ begin
     RecoveryKeyBox.Height := ScaleY(17);
     RecoveryKeyBox.Top := LeavePage.SurfaceHeight - RecoveryKeyBox.Height;
     RecoveryKeyBox.Width := LeavePage.SurfaceWidth;
-    RecoveryKeyBox.Caption := 'I have my BitLocker recovery key or BitLocker is off';
+    RecoveryKeyBox.Caption := Msg('RecoveryKeyBox');
     RecoveryKeyBox.OnClick := @UpdateLeavePage;
     Memo := TNewMemo.Create(LeavePage);
     Memo.Parent := LeavePage.Surface;
@@ -778,13 +888,10 @@ begin
     Memo.WantReturns := False;
     Memo.Font.Style := [fsBold];
     if BitLockerStatus = BitLockerOn then
-      Memo.Text := 'BitLocker is on for drive ' + ExpandConstant('{sd}') + '.'
+      Memo.Text := FmtMessage(Msg('BitLockerOnDrive'), [ExpandConstant('{sd}')])
     else
-      Memo.Text := 'Setup could not confirm that BitLocker is off for drive ' + ExpandConstant('{sd}') + '.';
-    Memo.Text := Memo.Text + ' Turning Test Mode off and turning Secure Boot back on both change what BitLocker ' +
-      'checks when Windows starts. Windows may then ask for your 48-digit BitLocker recovery key at the next ' +
-      'start.' + #13#10#13#10 + 'Get it now from https://aka.ms/myrecoverykey (or your printout or USB key) before ' +
-      'you continue. Setup suspends BitLocker before it changes anything, but keep the key at hand.';
+      Memo.Text := FmtMessage(Msg('BitLockerUnconfirmedDrive'), [ExpandConstant('{sd}')]);
+    Memo.Text := Memo.Text + Msg('BitLockerWarning') + #13#10#13#10 + Msg('BitLockerGetKey');
   end;
 end;
 
@@ -802,13 +909,8 @@ end;
 procedure InitializeWizard;
 begin
   ProgressPage := CreateOutputProgressPage(SetupMessage(msgWizardPreparing), SetupMessage(msgPreparingDesc));
-  BluetoothPage := CreateOutputMsgPage(wpLicense, 'Bluetooth', 'What happens to your Bluetooth.',
-    'wair-pods works through your PC''s Bluetooth. Your other Bluetooth devices (headphones, speakers, mice, ' +
-    'keyboards, controllers) keep working as before, and you don''t need to pair them again.' + #13#10#13#10 +
-    'While Setup runs, Bluetooth turns off for a short while, and your USB devices (including keyboard and ' +
-    'mouse) may disconnect for a moment. If Setup asks you to restart Windows, Bluetooth comes back after the ' +
-    'restart.' + #13#10#13#10 +
-    'If something goes wrong, or when you uninstall wair-pods, your Bluetooth goes back to how it was before.' + #13#10#13#10 +
+  BluetoothPage := CreateOutputMsgPage(wpLicense, Msg('BluetoothTitle'), Msg('BluetoothDesc'),
+    Msg('BluetoothBody1') + #13#10#13#10 + Msg('BluetoothBody2') + #13#10#13#10 + Msg('BluetoothBody3') + #13#10#13#10 +
     'Includes usbip-win2 (c) 2021-2026 Vadym Hrynchyshyn, BSD 2-Clause License');
   if NeedsLeavePage then begin
     BitLockerStatus := BitLocker('status', 0);
@@ -856,9 +958,7 @@ begin
     AdapterChecked := True;
     Problem := AdapterProblem;
     if Problem = 3 then
-      BluetoothPage.MsgLabel.Caption := 'Warning: your PC''s Bluetooth adapter isn''t connected over USB, so wair-pods ' +
-        'can''t work with it (error B3). A USB Bluetooth adapter, such as a small USB dongle, works.' + #13#10#13#10 +
-        BluetoothPage.MsgLabel.Caption;
+      BluetoothPage.MsgLabel.Caption := Msg('BluetoothWarning') + #13#10#13#10 + BluetoothPage.MsgLabel.Caption;
   end;
 end;
 
@@ -918,17 +1018,16 @@ procedure RemoveLegacyDrivers;
 var
   Code: Integer;
 begin
-  WizardForm.StatusLabel.Caption := 'Removing the drivers older versions of WPods used...';
+  WizardForm.StatusLabel.Caption := Msg('RemovingOldDrivers');
   if not ExecAndLogOutput(PowerShell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
     ExpandConstant('{app}\drivers\drivers.ps1') + '" -Uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code, nil) then
-    SuppressibleMsgBox('Setup could not start removing the drivers older versions of WPods used: ' +
-      SysErrorMessage(Code) + #13#10#13#10 + 'Run Setup again to retry.', mbError, MB_OK, IDOK)
+    SuppressibleMsgBox(FmtMessage(Msg('RemoveOldDriversStartFailed'), [SysErrorMessage(Code)]) + #13#10#13#10 +
+      Msg('RunSetupAgain'), mbError, MB_OK, IDOK)
   else if Code = 3010 then
     Log('Old WPods drivers removed; Windows finishes removing them at the next restart.')
   else if Code <> 0 then
-    SuppressibleMsgBox(Format('Setup could not remove all the drivers older versions of WPods used (error %d). ' +
-      'Run Setup again to retry. Details are in the setup log:' + #13#10 + '%s', [Code,
-      ExpandConstant('{log}')]), mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(FmtMessage(Msg('RemoveOldDriversFailed'), [IntToStr(Code)]) + #13#10 +
+      ExpandConstant('{log}'), mbError, MB_OK, IDOK);
 end;
 
 // One update step script, given the version this run updates; a failure is only logged.
@@ -964,19 +1063,17 @@ var
   Params: String;
 begin
   Result := False;
-  WizardForm.StatusLabel.Caption := 'Setting up the Bluetooth adapter...';
+  WizardForm.StatusLabel.Caption := Msg('SettingUpAdapter');
   Params := '--install';
   if UsbipJustInstalled or ServiceWaitsForRestart then
     Params := '--install --no-start';
   if not ExecAndLogOutput(ExpandConstant('{app}\' + ServiceExe), Params, '', SW_HIDE, ewWaitUntilTerminated,
     Code, nil) then
-    SuppressibleMsgBox('wair-pods was installed, but Setup could not start setting up its background service: ' +
-      SysErrorMessage(Code) + #13#10#13#10 + 'Run Setup again to retry.', mbError, MB_OK, IDOK)
+    SuppressibleMsgBox(FmtMessage(Msg('ServiceStartFailed'), [SysErrorMessage(Code)]) + #13#10#13#10 +
+      Msg('RunSetupAgain'), mbError, MB_OK, IDOK)
   else if Code <> 0 then
-    SuppressibleMsgBox(Format('wair-pods was installed, but its background service could not be set up (error %d). ' +
-      'wair-pods cannot connect to your AirPods until it is.' + #13#10#13#10 +
-      'Run Setup again to retry. Details are in the setup log:' + #13#10 + '%s', [Code, ExpandConstant('{log}')]),
-      mbError, MB_OK, IDOK)
+    SuppressibleMsgBox(FmtMessage(Msg('ServiceSetupFailed'), [IntToStr(Code)]) + #13#10#13#10 +
+      Msg('RunSetupAgain') + #13#10 + ExpandConstant('{log}'), mbError, MB_OK, IDOK)
   else
     Result := True;
 end;
@@ -1021,7 +1118,7 @@ begin
       UninstallLegacyCopy;
     if LeavePage <> nil then
       if LeaveTestModeBox.Checked and not TestModeTurnedOff then begin
-        WizardForm.StatusLabel.Caption := 'Turning Windows Test Mode off...';
+        WizardForm.StatusLabel.Caption := Msg('TurningTestModeOff');
         LeaveTestMode(True);
       end;
     if not FromService then
@@ -1083,8 +1180,7 @@ begin
     AdapterRestored := not ServiceRegistered;
     if not AdapterRestored then begin
       Log(ServiceExe + ' is missing but the service is registered: the adapter cannot be given back.');
-      SuppressibleMsgBox('Uninstall could not give your Bluetooth adapter back to Windows: a wair-pods file is missing. ' +
-        'It kept usbip-win2. Install wair-pods again, then uninstall it.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox(Msg('AdapterBackMissing'), mbError, MB_OK, IDOK);
     end;
     Exit;
   end;
@@ -1095,13 +1191,10 @@ begin
     RestoreCode := 1;
   AdapterRestored := RestoreCode = 0;
   if AdapterRestored then
-    SuppressibleMsgBox(Format('Uninstall could not remove the wair-pods background service (error %d), but it gave your ' +
-      'Bluetooth adapter back to Windows.', [Code]), mbError, MB_OK, IDOK)
+    SuppressibleMsgBox(FmtMessage(Msg('ServiceRemoveFailedAdapterBack'), [IntToStr(Code)]), mbError, MB_OK, IDOK)
   else begin
     Log(Format('%s --restore-native failed (code %d).', [ServiceExe, RestoreCode]));
-    SuppressibleMsgBox(Format('Uninstall could not give your Bluetooth adapter back to Windows (error %d), so it ' +
-      'kept usbip-win2. If Bluetooth does not work after you restart Windows, install wair-pods again.', [Code]),
-      mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(FmtMessage(Msg('AdapterBackFailed'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -1125,8 +1218,7 @@ begin
   if not UsbipRemoved then begin
     UsbipKept := True;
     Log(Format('Could not uninstall usbip-win2 (code %d).', [Code]));
-    SuppressibleMsgBox(Format('Uninstall could not remove usbip-win2 (error %d). You can remove it yourself in ' +
-      'Windows Settings, Apps.', [Code]), mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(FmtMessage(Msg('UsbipRemoveFailed'), [IntToStr(Code)]), mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -1145,7 +1237,7 @@ var
   ReplugCode: Integer;
 begin
   if CurUninstallStep = usUninstall then begin
-    RemoveSettings := SuppressibleMsgBox('Also remove your wair-pods settings?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2,
+    RemoveSettings := SuppressibleMsgBox(Msg('RemoveSettingsAsk'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2,
       IDNO) = IDYES;
     StopApps;
     LogBluetoothDevices('uninstall: before');
@@ -1177,7 +1269,7 @@ begin
     LogBluetoothDevices('uninstall: after usbip-win2');
     // Offer to undo the Test Mode WPods 0.2.x turned on (its drivers are gone by now).
     if TestSigningByWPods then begin
-      if SuppressibleMsgBox('Turn Windows Test Mode off as well? This takes effect after you restart Windows.',
+      if SuppressibleMsgBox(Msg('TestModeOffAsk'),
         mbConfirmation, MB_YESNO or MB_DEFBUTTON2,
         IDNO) = IDYES then
         TurnTestSigningOff(True);
