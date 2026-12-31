@@ -1207,7 +1207,7 @@ fn battery_widget_rows(b: &BatteryWidget) -> Vec<El> {
         col().key("battery-widget-size-row").w_full().px(16.0).py(12.0).gap(10.0)
             .child(texts(&scale_title, Some(&t("battery.widgetSizeDesc"))))
             .child(row().w_full().gap(12.0).center_y()
-                .child(slider("battery-widget-size", &scale_title, b.scale, scale_range, move |s, v, done| {
+                .child(slider("battery-widget-size", &scale_title, b.scale, scale_range, move |s: &mut State, v, done| {
                     let slide = Slide::BatteryScale(v);
                     slide.patch(&mut s.snap);
                     s.slide = (!done).then_some(slide);
@@ -1220,7 +1220,7 @@ fn battery_widget_rows(b: &BatteryWidget) -> Vec<El> {
         col().key("battery-widget-offset-row").w_full().px(16.0).py(12.0).gap(10.0)
             .child(texts(&offset_title, Some(&t("battery.widgetOffsetDesc"))))
             .child(row().w_full().gap(12.0).center_y()
-                .child(slider("battery-widget-offset", &offset_title, offset, offset_range, move |s, v, done| {
+                .child(slider("battery-widget-offset", &offset_title, offset, offset_range, move |s: &mut State, v, done| {
                     let slide = Slide::BatteryOffset(v);
                     slide.patch(&mut s.snap);
                     s.slide = (!done).then_some(slide);
